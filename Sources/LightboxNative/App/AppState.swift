@@ -499,6 +499,8 @@ final class AppState: ObservableObject {
     var tagMutationTask: Task<Void, Never>?
     var queuedTagMutations: [TagMutationRequest] = []
     var refreshTask: Task<Void, Never>?
+    /// Spaces out refreshes while files are written into the open folder.
+    var refreshDebounce = RefreshDebounce()
     var libraryLoadTask: Task<Void, Never>?
     var indexWriteTask: Task<Void, Never>?
     var searchTask: Task<Void, Never>?

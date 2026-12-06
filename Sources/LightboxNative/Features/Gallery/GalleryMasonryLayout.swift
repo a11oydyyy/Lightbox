@@ -35,11 +35,50 @@ struct GalleryMasonryPlacement {
     var frames: [LightboxAsset.ID: CGRect] = [:]
     var height: CGFloat = 0
 
+    /// Deals `assets` into `columnCount` columns, each asset going to the
+    /// first shortest column (lowest index wins ties).
+    nonisolated static func columns(
+        for assets: [LightboxAsset],
+        columnCount: Int,
+        itemWidth: CGFloat
+    ) -> [[LightboxAsset]] {
+        var columns = Array(repeating: [LightboxAsset](), count: columnCount)
+        guard columnCount > 0 else { return columns }
+        let perColumn = assets.count / columnCount + 1
+        for index in columns.indices { columns[index].reserveCapacity(perColumn) }
+        var heights = Array(repeating: CGFloat.zero, count: columnCount)
+        let spacing = SpacingTokens.regular
+
+        for asset in assets {
+            var column = 0
+            var shortest = heights[0]
+            var index = 1
+            while index < columnCount {
+                if heights[index] < shortest {
+                    shortest = heights[index]
+                    column = index
+                }
+                index += 1
+            }
+            columns[column].append(asset)
+            heights[column] += itemWidth / max(0.35, asset.aspectRatio) + spacing
+        }
+
+        return columns
+    }
+
     init(columns: [[LightboxAsset]], itemWidth: CGFloat, spacing: CGFloat, orderedAssets: [LightboxAsset] = []) {
-        let orderByID = Dictionary(orderedAssets.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { a, _ in a })
+        var orderByID: [LightboxAsset.ID: Int] = [:]
+        orderByID.reserveCapacity(orderedAssets.count)
+        for (offset, asset) in orderedAssets.enumerated() where orderByID[asset.id] == nil {
+            orderByID[asset.id] = offset
+        }
+        frames.reserveCapacity(columns.reduce(0) { $0 + $1.count })
+        entriesByColumn.reserveCapacity(columns.count)
         for (index, assets) in columns.enumerated() {
             var y: CGFloat = 0
             var entries: [Entry] = []
+            entries.reserveCapacity(assets.count)
             for asset in assets {
                 let h = itemWidth / max(0.35, asset.aspectRatio)
                 let frame = CGRect(x: CGFloat(index) * (itemWidth + spacing), y: y, width: itemWidth, height: h)

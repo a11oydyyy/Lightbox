@@ -367,7 +367,6 @@ enum GalleryLayoutMode: String, Codable, Hashable, Sendable {
     case recursive
 
     var next: GalleryLayoutMode { self == .masonry ? .recursive : .masonry }
-    var iconName: String { self == .masonry ? "folder" : "square.stack.3d.up" }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()

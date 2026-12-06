@@ -67,8 +67,20 @@ enum GalleryContentFilter {
     }
 
     /// The Finder colors used by images that are not in the trash, in Finder's order.
-    static func colorTags(in assets: [LightboxAsset]) -> [MacColorTag] {
-        let names = Set(assets.lazy.filter { !$0.isDeleted }.flatMap(\.tags))
-        return MacColorTag.all.filter { names.contains($0.name) }
+    static func colorTags(in assets: [LightboxAsset], and extra: [LightboxAsset] = []) -> [MacColorTag] {
+        let all = MacColorTag.all
+        var names = Set<String>()
+        let colorNames = Set(all.map(\.name))
+        var seen = 0
+        for list in [assets, extra] {
+            for asset in list where !asset.isDeleted {
+                for tag in asset.tags where colorNames.contains(tag) && names.insert(tag).inserted {
+                    seen += 1
+                }
+                if seen == colorNames.count { break }
+            }
+            if seen == colorNames.count { break }
+        }
+        return all.filter { names.contains($0.name) }
     }
 }

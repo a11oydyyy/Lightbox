@@ -117,10 +117,14 @@ import Testing
     let viewport = CGSize(width: 1200, height: 800)
     for assetSize in [CGSize(width: 6000, height: 4000), CGSize(width: 4000, height: 6000), CGSize(width: 3000, height: 3000)] {
         let size = PreviewGeometry.previewSize(assetSize: assetSize, viewport: viewport)
-        let imageBottom = (viewport.height + size.height) / 2
+        let imageBottom = PreviewGeometry.topMargin + (viewport.height - PreviewGeometry.topMargin - PreviewGeometry.bottomMargin + size.height) / 2
         for height in [CGFloat(48), 64, 88, 104] {
             let top = PreviewGeometry.controlsTop(imageBottom: imageBottom, controlsHeight: height, viewportHeight: viewport.height)
-            #expect(top + height <= viewport.height - PreviewGeometry.controlsBottomMargin)
+            // A block taller than the band's bottom margin leaves (24 + height + 28 > 120)
+            // gives up bottom margin rather than covering the image.
+            if PreviewGeometry.controlsGap + height + PreviewGeometry.controlsBottomMargin <= PreviewGeometry.bottomMargin {
+                #expect(top + height <= viewport.height - PreviewGeometry.controlsBottomMargin)
+            }
             #expect(top >= imageBottom + 8, "\(assetSize) height \(height): top \(top), image bottom \(imageBottom)")
             #expect(top <= imageBottom + PreviewGeometry.controlsGap)
         }
@@ -132,7 +136,7 @@ import Testing
 @Test func tallPreviewDetailsNeverCoverTheImage() {
     let viewport = CGSize(width: 980, height: 680)
     let size = PreviewGeometry.previewSize(assetSize: CGSize(width: 2250, height: 3000), viewport: viewport)
-    let imageBottom = (viewport.height + size.height) / 2
+    let imageBottom = PreviewGeometry.topMargin + (viewport.height - PreviewGeometry.topMargin - PreviewGeometry.bottomMargin + size.height) / 2
     for height in [CGFloat(120), 150, 180] {
         let top = PreviewGeometry.controlsTop(imageBottom: imageBottom, controlsHeight: height, viewportHeight: viewport.height)
         #expect(top >= imageBottom + PreviewGeometry.controlsMinimumGap, "height \(height): top \(top), image bottom \(imageBottom)")

@@ -91,6 +91,7 @@ final class DirectoryChangeMonitor: @unchecked Sendable {
             }
             source.resume()
             guard accepted else { source.cancel(); return }
+            self.startFileEvents(generation: generation, onChange: onChange)
             Self.logger.info("monitor started path=\(url.path, privacy: .public)")
             // Reconcile directory entries changed before attachment, without
             // turning every successful monitor start into an unsolicited reload.
@@ -111,12 +112,30 @@ final class DirectoryChangeMonitor: @unchecked Sendable {
         let action: @MainActor @Sendable () -> Void
         let invalidated: @MainActor @Sendable () -> Void
         let includesOtherFiles: Bool
+        /// Set for the one-folder monitor: only changes to files directly inside it count.
+        let directChildrenOf: String?
+        private let lock = NSLock()
+        /// File events carry sticky flags (a tag write on a file created a minute ago still says
+        /// "created, modified"), so a file counts as rewritten only when its modification time is
+        /// after the last time this monitor reported or started.
+        private var watermark = Date().timeIntervalSince1970 - 0.5
+        func contentChanged(atPath path: String) -> Bool {
+            var info = stat()
+            guard stat(path, &info) == 0 else { return false }
+            let modified = TimeInterval(info.st_mtimespec.tv_sec) + TimeInterval(info.st_mtimespec.tv_nsec) / 1_000_000_000
+            return lock.withLock { modified >= watermark }
+        }
+        func reported() {
+            lock.withLock { watermark = Date().timeIntervalSince1970 }
+        }
         init(_ action: @escaping @MainActor @Sendable () -> Void,
              invalidated: @escaping @MainActor @Sendable () -> Void,
-             includesOtherFiles: Bool) {
+             includesOtherFiles: Bool,
+             directChildrenOf: String? = nil) {
             self.action = action
             self.invalidated = invalidated
             self.includesOtherFiles = includesOtherFiles
+            self.directChildrenOf = directChildrenOf
         }
     }
 
@@ -126,7 +145,43 @@ final class DirectoryChangeMonitor: @unchecked Sendable {
             guard self?.isCurrent(generation) == true else { return }
             onChange()
         }, invalidated: { invalidate(true) }, includesOtherFiles: includesOtherFiles)
-        defer { withExtendedLifetime(box) {} }
+        guard let stream = makeStream(box: box, latency: 0.5, watchesRoot: true) else {
+            invalidate(false)
+            return
+        }
+        guard installStream(stream, generation: generation) else { return }
+    }
+
+    /// A directory's own write events do not cover a file rewritten in place (the folder's
+    /// entries are unchanged), nor one still growing after it appeared. File events do.
+    /// Added beside the directory source for the one-folder monitor; only content and
+    /// entry changes count, never Finder tag or other metadata writes.
+    private func startFileEvents(generation: UInt64, onChange: @escaping @MainActor @Sendable () -> Void) {
+        let box = CallbackBox({ [weak self] in
+            guard self?.isCurrent(generation) == true else { return }
+            onChange()
+        }, invalidated: {}, includesOtherFiles: includesOtherFiles,
+        directChildrenOf: url.resolvingSymlinksInPath().standardizedFileURL.path)
+        guard let stream = makeStream(box: box, latency: 0.25, watchesRoot: false) else { return }
+        _ = installStream(stream, generation: generation)
+    }
+
+    /// Keeps `stream` unless the monitor was stopped or restarted meanwhile.
+    private func installStream(_ stream: FSEventStreamRef, generation: UInt64) -> Bool {
+        let accepted = lock.withLock { () -> Bool in
+            guard self.generation == generation else { return false }
+            self.stream = stream
+            return true
+        }
+        if !accepted {
+            FSEventStreamStop(stream)
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+        }
+        return accepted
+    }
+
+    private func makeStream(box: CallbackBox, latency: CFTimeInterval, watchesRoot: Bool) -> FSEventStreamRef? {
         var context = FSEventStreamContext(version: 0,
             info: Unmanaged.passUnretained(box).toOpaque(),
             retain: { pointer in
@@ -137,13 +192,20 @@ final class DirectoryChangeMonitor: @unchecked Sendable {
             release: { pointer in
                 if let pointer { Unmanaged<CallbackBox>.fromOpaque(pointer).release() }
             }, copyDescription: nil)
-        let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagWatchRoot | kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes)
+        var flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes)
+        if watchesRoot { flags |= FSEventStreamCreateFlags(kFSEventStreamCreateFlagWatchRoot) }
         guard let stream = FSEventStreamCreate(nil, { _, info, count, paths, flags, _ in
             guard let info else { return }
+            let box = Unmanaged<CallbackBox>.fromOpaque(info).takeUnretainedValue()
             let changedPaths = Unmanaged<CFArray>.fromOpaque(paths).takeUnretainedValue() as! [String]
-            let includesOtherFiles = Unmanaged<CallbackBox>.fromOpaque(info).takeUnretainedValue().includesOtherFiles
+            let includesOtherFiles = box.includesOtherFiles
             let needsRefresh = (0..<count).contains { index in
                 let flag = flags[index]
+                if let folder = box.directChildrenOf {
+                    return DirectoryChangeMonitor.fileEventChangesFolder(path: changedPaths[index], flags: flag, folder: folder,
+                                                       includesOtherFiles: includesOtherFiles)
+                        && box.contentChanged(atPath: changedPaths[index])
+                }
                 let rescanFlags = FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagRootChanged)
                 if flag & rescanFlags != 0 { return true }
                 let directoryChanges = FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRemoved | kFSEventStreamEventFlagItemRenamed)
@@ -156,24 +218,39 @@ final class DirectoryChangeMonitor: @unchecked Sendable {
                     || LocalImageSource.isListedFileURL(url, includesOtherFiles: includesOtherFiles)
             }
             guard needsRefresh else { return }
-            let box = Unmanaged<CallbackBox>.fromOpaque(info).takeUnretainedValue()
+            if box.directChildrenOf != nil { box.reported() }
             let rootChanged = (0..<count).contains {
                 flags[$0] & FSEventStreamEventFlags(kFSEventStreamEventFlagRootChanged) != 0
             }
             let action = rootChanged ? box.invalidated : box.action
             Task { @MainActor in action() }
-        }, &context, [url.path] as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.5, flags) else {
-            invalidate(false)
-            return
+        }, &context, [url.path] as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), latency, flags) else {
+            return nil
         }
         FSEventStreamSetDispatchQueue(stream, queue)
         guard FSEventStreamStart(stream) else {
             FSEventStreamInvalidate(stream)
             FSEventStreamRelease(stream)
-            invalidate(false)
-            return
+            return nil
         }
-        self.stream = stream
+        return stream
+    }
+
+    /// Whether a file event inside a watched folder may mean its listing is out of date: a
+    /// listed file (or XMP sidecar) directly in the folder. The flags only rule out events
+    /// that carry no content or entry change at all; they are sticky, so the caller also
+    /// checks the file's modification time (see `CallbackBox.contentChanged`).
+    static func fileEventChangesFolder(path: String, flags: FSEventStreamEventFlags, folder: String,
+                                       includesOtherFiles: Bool) -> Bool {
+        let contentFlags = FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRemoved
+            | kFSEventStreamEventFlagItemRenamed | kFSEventStreamEventFlagItemModified)
+        guard flags & contentFlags != 0,
+              flags & FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir) == 0
+        else { return false }
+        let url = URL(fileURLWithPath: path)
+        guard url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path == folder else { return false }
+        return url.pathExtension.lowercased() == "xmp"
+            || LocalImageSource.isListedFileURL(url, includesOtherFiles: includesOtherFiles)
     }
 
     func stop() {
@@ -181,17 +258,18 @@ final class DirectoryChangeMonitor: @unchecked Sendable {
     }
 
     private func stopCurrent() -> UInt64 {
-        let (generation, source) = lock.withLock {
+        let (generation, source, stream) = lock.withLock {
             self.generation &+= 1
             let previous = self.source
             self.source = nil
-            return (self.generation, previous)
+            let previousStream = self.stream
+            self.stream = nil
+            return (self.generation, previous, previousStream)
         }
         if let stream {
             FSEventStreamStop(stream)
             FSEventStreamInvalidate(stream)
             FSEventStreamRelease(stream)
-            self.stream = nil
         }
         if source != nil {
             Self.logger.info("monitor stopped path=\(self.url.path, privacy: .public)")

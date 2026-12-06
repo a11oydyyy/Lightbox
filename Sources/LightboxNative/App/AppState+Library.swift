@@ -39,16 +39,8 @@ extension AppState {
 
     var activeAssetIDList: [LightboxAsset.ID] { cachedActiveAssetIDList }
 
-    var trashedAssets: [LightboxAsset] {
-        assets.filter(\.isDeleted)
-    }
-
     var tags: [String] {
         MacColorTag.sort(Array(Set(assets.flatMap(\.tags))))
-    }
-
-    var libraryTags: [String] {
-        MacColorTag.sort(Array(Set(assets.filter { !$0.isDeleted }.flatMap(\.tags))))
     }
 
     var libraryColorTags: [MacColorTag] {
@@ -240,8 +232,18 @@ extension AppState {
                 let applyStartedAt = Date()
                 self.preservesUnavailableCurrentFolder = false
                 self.folderEntries = folders
+                var snapshot = snapshot
+                if preservingVisibleSnapshot {
+                    // Files another program is still writing wait until they are quiet.
+                    let settled = ExternalWriteSettling.settle(snapshot: snapshot, existing: self.assets,
+                                                               key: { self.sourceKey(for: $0) })
+                    snapshot = settled.assets
+                    if let recheck = settled.recheckAfter {
+                        self.scheduleLibraryRefresh(settleDelay: .milliseconds(Int(recheck * 1000)))
+                    }
+                }
                 let mergeStartedAt = Date()
-                self.mergeLibrarySnapshot(snapshot)
+                self.mergeLibrarySnapshot(snapshot, keepsPositions: preservingVisibleSnapshot)
                 let mergeSeconds = Date().timeIntervalSince(mergeStartedAt)
                 Self.logger.info("refresh[\(refreshID)] scan complete entries=\(directorySnapshot.entryCount) folders=\(folders.count) assets=\(snapshot.count) read=\(directorySnapshot.directoryReadSeconds, format: .fixed(precision: 2))s classify=\(directorySnapshot.classificationSeconds, format: .fixed(precision: 2))s metadataProbe=\(directorySnapshot.metadataProbeSeconds, format: .fixed(precision: 2))s sort=\(directorySnapshot.sortSeconds, format: .fixed(precision: 2))s merge=\(mergeSeconds, format: .fixed(precision: 2))s scanTotal=\(Date().timeIntervalSince(startedAt), format: .fixed(precision: 2))s")
                 self.libraryLoadingStatus = nil
@@ -346,13 +348,22 @@ extension AppState {
     /// trash, restore, transfers). The same folder stays on screen, so keep
     /// what is visible and its known dimensions until the rescan replaces
     /// them: a plain refresh emptied recursive results, flashing the gallery.
-    func scheduleLibraryRefresh() {
+    func scheduleLibraryRefresh(settleDelay: Duration = .zero) {
         Self.logger.info("refresh schedule debounce folder=\(self.currentFolderURL.path, privacy: .public) trash=\(self.isViewingTrash)")
         refreshTask?.cancel()
+        let delay = refreshDebounce.delay(atLeast: settleDelay)
         refreshTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(260))
-            guard !Task.isCancelled else { return }
-            self?.refreshLibrary(preservingVisibleSnapshot: true)
+            try? await Task.sleep(for: delay)
+            // A scan already running reads the folder as it goes; starting another would
+            // cancel it, and a long burst would then never finish a scan. Run again after it.
+            var waited = Duration.zero
+            while self?.libraryLoadingStatus?.isBackground == true, waited < .seconds(10), !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(100))
+                waited += .milliseconds(100)
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.refreshDebounce.fired()
+            self.refreshLibrary(preservingVisibleSnapshot: true)
         }
     }
 
@@ -399,7 +410,9 @@ extension AppState {
         }
     }
 
-    private func mergeLibrarySnapshot(_ snapshot: [LightboxAsset]) {
+    /// `keepsPositions`: a file replaced while the folder is open (a safe save from another
+    /// program gives it a new added date) stays where it was in date order.
+    private func mergeLibrarySnapshot(_ snapshot: [LightboxAsset], keepsPositions: Bool = false) {
         let snapshotByPath = Dictionary(
             snapshot.compactMap { asset -> (String, LightboxAsset)? in
                 guard let key = sourceKey(for: asset) else { return nil }
@@ -418,7 +431,7 @@ extension AppState {
 
             var existing = existing
             existing.originalName = refreshed.originalName
-            if refreshed.addedAt != .distantPast {
+            if refreshed.addedAt != .distantPast, !keepsPositions || existing.addedAt == .distantPast {
                 existing.addedAt = refreshed.addedAt
             }
             if refreshed.contentModifiedAt != nil {
@@ -629,7 +642,7 @@ extension AppState {
     }
 
     func rebuildLibraryColorTags() {
-        let nextTags = GalleryContentFilter.colorTags(in: assets + (searchResultAssetsForActiveQuery ?? []))
+        let nextTags = GalleryContentFilter.colorTags(in: assets, and: searchResultAssetsForActiveQuery ?? [])
         guard cachedLibraryColorTags != nextTags else { return }
         cachedLibraryColorTags = nextTags
     }

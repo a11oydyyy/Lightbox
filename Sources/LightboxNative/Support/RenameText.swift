@@ -38,7 +38,6 @@ struct RenameText {
     var afterName: String { pick("After Name", "名称后", "名稱後", "名前の後") }
     var customName: String { pick("Name", "名称", "名稱", "名前") }
     var startNumber: String { pick("Start numbers at", "起始编号", "起始編號", "開始番号") }
-    var formatHint: String { pick("Name, then a number in the current order", "名称加上按当前顺序的编号", "名稱加上按目前順序的編號", "名前と現在の順序の番号") }
 
     var newFolderMenuItem: String { pick("New Folder", "新建文件夹", "新增資料夾", "新規フォルダ") }
     var newFolderUndo: String { pick("New Folder", "新建文件夹", "新增資料夾", "新規フォルダ") }

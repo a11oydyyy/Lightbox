@@ -63,7 +63,6 @@ enum MacTagDotMetrics {
     static let sidebarDotDiameter: CGFloat = 5
     static let sidebarSpacing: CGFloat = 2
     static let folderCardDotDiameter: CGFloat = 8
-    static let folderCardSpacing: CGFloat = 4
     static let folderCardStrokeWidth: CGFloat = 0.65
 
     static let selectionHitWidth: CGFloat = 22
@@ -74,10 +73,5 @@ enum MacTagDotMetrics {
 
     static var menuIntrinsicWidth: CGFloat {
         menuHorizontalInset * 2 + CGFloat(MacColorTag.all.count) * menuHitDiameter
-    }
-
-    static var selectionStripWidth: CGFloat {
-        CGFloat(MacColorTag.all.count) * selectionHitWidth
-            + CGFloat(max(0, MacColorTag.all.count - 1)) * selectionSpacing
     }
 }

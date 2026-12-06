@@ -2,7 +2,10 @@ import CoreGraphics
 
 enum PreviewGeometry {
     static let horizontalMargin: CGFloat = 88
-    static let verticalMargin: CGFloat = 144
+    /// The fitted image band: the top clears the close button, the bottom
+    /// leaves room for the file name and details under the image.
+    static let topMargin: CGFloat = 64
+    static let bottomMargin: CGFloat = 120
     /// Gap from the image to the file name and details below it.
     static let controlsGap: CGFloat = 24
     /// The details never sit closer than this to the window's bottom edge.
@@ -24,9 +27,9 @@ enum PreviewGeometry {
 
     static func previewSize(assetSize: CGSize, viewport: CGSize) -> CGSize {
         // Fill the window: side margins leave room for the step buttons, and the
-        // symmetric vertical margin keeps the metadata block below the image.
+        // asymmetric vertical band keeps the metadata block below the image.
         let maxWidth = max(220, viewport.width - 2 * horizontalMargin)
-        let maxHeight = max(220, viewport.height - 2 * verticalMargin)
+        let maxHeight = max(220, viewport.height - topMargin - bottomMargin)
         let scale = min(1, maxWidth / max(1, assetSize.width), maxHeight / max(1, assetSize.height))
         return CGSize(width: assetSize.width * scale, height: assetSize.height * scale)
     }
@@ -67,7 +70,7 @@ enum PreviewGeometry {
     private static func centeredFrame(size: CGSize, viewport: CGSize) -> CGRect {
         CGRect(
             x: (viewport.width - size.width) / 2,
-            y: (viewport.height - size.height) / 2,
+            y: topMargin + (viewport.height - topMargin - bottomMargin - size.height) / 2,
             width: size.width,
             height: size.height
         )

@@ -217,7 +217,8 @@ final class ImageCache: @unchecked Sendable {
                 image: NSImage?,
                 cacheSource: ImageCacheTelemetrySource,
                 resolvedSignature: FileContentSignature?,
-                signatureResolutionOrder: Int
+                signatureResolutionOrder: Int,
+                fileUnchangedDuringDecode: Bool
             )? = autoreleasepool {
                 guard operation?.isCancelled == false,
                       self.currentGeneration() == requestGeneration
@@ -233,8 +234,12 @@ final class ImageCache: @unchecked Sendable {
                     let entry = self.cachedEntry(for: url, quality: candidate)
                     return entry?.resolvedSignature == currentSignature ? entry?.image : nil
                 }.first
+                // The exact tier's entry first, then a sharper one: a whole-image format is
+                // saved once, as the sharp tier, whichever tier first asked.
                 let diskImage = memoryImage == nil && quality.usesDiskCache
-                    ? self.diskCache.image(for: url, quality: quality, signature: currentSignature)
+                    ? quality.diskLookupOrder.lazy.compactMap {
+                        self.diskCache.image(for: url, quality: $0, signature: currentSignature)
+                    }.first
                     : nil
                 guard operation?.isCancelled == false,
                       self.currentGeneration() == requestGeneration
@@ -260,7 +265,12 @@ final class ImageCache: @unchecked Sendable {
                     cacheSource = .failure
                 }
 
-                return (image, cacheSource, currentSignature, signatureResolutionOrder)
+                // A file another program is still writing changes while it is read. What was
+                // decoded from it may be partial: show it, but do not keep it past this signature.
+                // Only a recently modified file can still be growing; an old one costs no second stat.
+                let mayBeGrowing = currentSignature.map { Date().timeIntervalSince1970 - $0.modificationTime < 5 } ?? false
+                let unchanged = cacheSource != .decoded || !mayBeGrowing || self.fileSignature(url) == currentSignature
+                return (image, cacheSource, currentSignature, signatureResolutionOrder, unchanged)
             }
             guard let decodeResult else { return }
             if let snapshot = self.telemetry.record(decodeResult.cacheSource, quality: quality) {
@@ -291,18 +301,27 @@ final class ImageCache: @unchecked Sendable {
                 }
                 let image = decodeResult.image
                 if let image {
+                    // A decode that came out sharper than the tier asked for (a whole-image
+                    // format) is kept as the sharp tier, which satisfies this one too.
+                    var storedQuality = quality
+                    if case .decoded = decodeResult.cacheSource, let rank = quality.thumbnailRank,
+                       rank < (ImageCacheQuality.thumbnail.thumbnailRank ?? rank),
+                       max(image.size.width, image.size.height) > CGFloat(quality.maxPixelSize) + 1 {
+                        storedQuality = .thumbnail
+                    }
                     self.store(
                         image,
                         for: url,
-                        quality: quality,
+                        quality: storedQuality,
                         resolvedSignature: decodeResult.resolvedSignature,
                         knownSignature: knownFileSignature,
                         signatureResolutionOrder: decodeResult.signatureResolutionOrder
                     )
-                    if quality.usesDiskCache, case .decoded = decodeResult.cacheSource,
+                    if storedQuality.usesDiskCache, case .decoded = decodeResult.cacheSource,
+                       decodeResult.fileUnchangedDuringDecode,
                        let signature = decodeResult.resolvedSignature {
                         self.diskWriter.enqueue(
-                            image, for: url, quality: quality, signature: signature,
+                            image, for: url, quality: storedQuality, signature: signature,
                             expectedGeneration: diskWriteGeneration
                         )
                     }
@@ -533,6 +552,10 @@ final class ImageCache: @unchecked Sendable {
             return nil
         }
 
+        if quality.prefersEmbeddedPreview, decodesWholeImage(source) {
+            return wholeImageThumbnail(from: source, quality: quality)
+        }
+
         let options = thumbnailCreationOptions(
             maxPixelSize: quality.maxPixelSize,
             prefersEmbeddedPreview: quality.prefersEmbeddedPreview
@@ -557,6 +580,38 @@ final class ImageCache: @unchecked Sendable {
             cgImage: image,
             size: NSSize(width: image.width, height: image.height)
         )
+    }
+
+    /// Formats whose decoder reads and expands the whole image however small the thumbnail
+    /// asked for (a JPEG is scaled while it is decoded, so a small one is much cheaper).
+    private static let wholeImageTypes: Set<String> = [
+        "public.tiff", "com.adobe.photoshop-image", "public.png", "org.webmproject.webp"
+    ]
+
+    private static func decodesWholeImage(_ source: CGImageSource) -> Bool {
+        CGImageSourceGetType(source).map { wholeImageTypes.contains($0 as String) } ?? false
+    }
+
+    /// A gallery tier for a whole-image format. Asked at the gallery's sharp size, ImageIO uses
+    /// the file's own embedded preview when it has one and otherwise decodes the image once.
+    /// Decoding at the tier's own 360 or 480 pixels costs the same, but then the sharp tier that
+    /// follows when the card settles would decode the file all over again; the picture made here
+    /// is kept as that sharp tier (see `ImageCache.image`).
+    private static func wholeImageThumbnail(from source: CGImageSource, quality: ImageCacheQuality) -> NSImage? {
+        let sharpSize = ImageCacheQuality.thumbnail.maxPixelSize
+        if let candidate = CGImageSourceCreateThumbnailAtIndex(
+            source, 0, thumbnailCreationOptions(maxPixelSize: sharpSize, prefersEmbeddedPreview: true) as CFDictionary
+        ), quality.acceptsAnyEmbeddedPreview || embeddedPreviewIsUsable(
+            CGSize(width: candidate.width, height: candidate.height),
+            sourceSize: orientedPixelSize(of: source),
+            maxPixelSize: quality.maxPixelSize
+        ) {
+            return NSImage(cgImage: candidate, size: NSSize(width: candidate.width, height: candidate.height))
+        }
+        // A tiny or letterboxed embedded preview: decode the image itself.
+        let options = thumbnailCreationOptions(maxPixelSize: sharpSize, prefersEmbeddedPreview: false)
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
     }
 
     /// Camera JPEGs often embed a 160 × 120 thumbnail, letterboxed to 4:3 with
@@ -1098,6 +1153,13 @@ enum ImageCacheQuality: String {
     var sufficientCacheLookupOrder: [ImageCacheQuality] {
         guard let rank = thumbnailRank else { return [self] }
         return cacheLookupOrder.filter { ($0.thumbnailRank ?? 0) >= rank }
+    }
+
+    /// Disk cache entries that can stand in for this tier, the tier's own first.
+    var diskLookupOrder: [ImageCacheQuality] {
+        guard usesDiskCache else { return [] }
+        return sufficientCacheLookupOrder.filter(\.usesDiskCache)
+            .sorted { ($0.thumbnailRank ?? 0) < ($1.thumbnailRank ?? 0) }
     }
 
     var usesDiskCache: Bool {

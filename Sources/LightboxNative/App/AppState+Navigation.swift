@@ -92,16 +92,6 @@ extension AppState {
         return sourceStorageClassification?.conservative ?? true
     }
 
-    var sourceMenuSources: [LibrarySource] {
-        var menuSources = sources.filter { !$0.isLocalLibrary }
-        if let selectedSource,
-           !selectedSource.isLocalLibrary,
-           !menuSources.contains(where: { sourceMatches($0, selectedSource) }) {
-            menuSources.append(selectedSource)
-        }
-        return menuSources
-    }
-
     var pinnedSidebarSources: [LibrarySource] {
         sources.filter { !$0.isLocalLibrary }
     }
@@ -469,10 +459,6 @@ extension AppState {
             return
         }
         openFolderURL(standardizedURL)
-    }
-
-    func openBreadcrumb(_ breadcrumb: PathBreadcrumb) {
-        openFolderURL(breadcrumb.url)
     }
 
     private func openFolderURL(_ url: URL) {

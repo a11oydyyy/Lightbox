@@ -1,8 +1,6 @@
 import SwiftUI
 
 enum GlassTokens {
-    static let sidebarOpacity: Double = 0.78
-    static let controlOpacity: Double = 0.72
     static let strokeOpacity: Double = 0.18
     static let shadowOpacity: Double = 0.14
 

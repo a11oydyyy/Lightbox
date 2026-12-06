@@ -11,7 +11,6 @@ enum MotionTokens {
     // settles, the source card is revealed a touch before that, and the full-res
     // upgrade still fires comfortably *after* the zoom settles so its decode
     // never hitches mid-scale.
-    static let previewGeometryDurationSeconds = 0.38
     static let previewGeometryDuration: Duration = .milliseconds(380)
     static let previewSourceRevealDelay: Duration = .milliseconds(330)
     static let previewHighResolutionDelay: Duration = .milliseconds(480)
@@ -52,7 +51,6 @@ enum MotionTokens {
     // no overshoot/rebound at either end (per request), while still retargeting.
     // response 0.30 = a touch snappier than before, still smooth and bounce-free.
     static let previewGeometry = Animation.spring(response: 0.30, dampingFraction: 1.0)
-    static let previewChrome = Animation.spring(response: 0.28, dampingFraction: 1.0)
 
     static func ifAllowed(_ animation: Animation?, reduceMotion: Bool) -> Animation? {
         // Never replace a spatial animation with a faster spatial animation.
@@ -67,10 +65,6 @@ extension AnyTransition {
 }
 
 extension View {
-    func lightboxSymbolReplaceTransition() -> some View {
-        contentTransition(.symbolEffect(.replace))
-    }
-
     func lightboxNumericTextTransition(value: Double) -> some View {
         contentTransition(.numericText(value: value))
     }

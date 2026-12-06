@@ -232,3 +232,21 @@ private struct MasonryGeometryHost: View {
     #expect(model.reportedFrames == model.placement.frames)
     #expect(model.reportedFrames[removedID] == nil)
 }
+
+@Test func masonryColumnsMatchReferenceDealingWithTies() {
+    // Heights repeat every 7 assets and many assets share an aspect ratio, so
+    // columns tie often; the lowest column index must win each tie.
+    let assets = (0..<400).map(placementAsset)
+    for columnCount in [1, 2, 3, 5, 8] {
+        let itemWidth: CGFloat = 180
+        var reference = Array(repeating: [LightboxAsset](), count: columnCount)
+        var heights = Array(repeating: CGFloat.zero, count: columnCount)
+        for asset in assets {
+            let column = heights.enumerated().min { $0.element < $1.element }?.offset ?? 0
+            reference[column].append(asset)
+            heights[column] += itemWidth / max(0.35, asset.aspectRatio) + SpacingTokens.regular
+        }
+        let actual = GalleryMasonryPlacement.columns(for: assets, columnCount: columnCount, itemWidth: itemWidth)
+        #expect(actual.map { $0.map(\.id) } == reference.map { $0.map(\.id) })
+    }
+}
