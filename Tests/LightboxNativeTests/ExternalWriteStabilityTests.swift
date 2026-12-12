@@ -94,7 +94,6 @@ private final class DecodeCounter: @unchecked Sendable {
     private var counts: [String: Int] = [:]
     func record(_ url: URL) { lock.withLock { counts[url.lastPathComponent, default: 0] += 1 } }
     func count(_ name: String) -> Int { lock.withLock { counts[name] ?? 0 } }
-    var total: Int { lock.withLock { counts.values.reduce(0, +) } }
 }
 
 struct ExternalWriteMetrics: CustomStringConvertible {
@@ -200,7 +199,6 @@ func runExternalWriteScenario(sortByName: Bool, label: String) async throws -> E
     await waitWhile { cards.count != baselineCount }
     #expect(cards.count == baselineCount)
     transientFailures = 0
-    let baselineDecodes = counter.total
 
     // The burst.
     let baselineOrder = state.activeAssets.map(\.id)
@@ -238,6 +236,8 @@ func runExternalWriteScenario(sortByName: Bool, label: String) async throws -> E
     // The writer runs on its own queue, as another process would.
     let writerDone = Task.detached { () -> Void in
         await withTaskGroup(of: Void.self) { group in
+            // 以同一起點排程 200 次寫入，避免編碼耗時與每次喚醒的延遲逐筆累加。
+            let start = ContinuousClock.now
             for (step, name) in plan {
                 let seed = 1_000 + step * 3
                 let color = ExternalWriteFixtures.color(seed: seed)
@@ -245,6 +245,7 @@ func runExternalWriteScenario(sortByName: Bool, label: String) async throws -> E
                 let data = isPNG ? ExternalWriteFixtures.png(color: color, noiseSeed: seed)
                                  : ExternalWriteFixtures.jpeg(color: color, noiseSeed: seed)
                 let target = work.appendingPathComponent(name)
+                try? await Task.sleep(until: start + .milliseconds(step * 20), tolerance: .zero)
                 switch step % 10 {
                 case 0...4, 5:
                     // Photoshop-style safe save: write beside, then rename into place.
@@ -273,7 +274,6 @@ func runExternalWriteScenario(sortByName: Bool, label: String) async throws -> E
                         try? handle.close()
                     }
                 }
-                try? await Task.sleep(for: .milliseconds(20))
             }
         }
         try? await Task.sleep(for: .milliseconds(2_000))
@@ -342,7 +342,6 @@ func runExternalWriteScenario(sortByName: Bool, label: String) async throws -> E
     metrics.transientFailures = transientFailures
     metrics.overwrittenCount = touched.count
     metrics.overwrittenDecodes = touched.reduce(0) { $0 + counter.count($1) } - touched.count // beyond the warm-up decode
-    _ = baselineDecodes
     // Baseline files that changed position among the baseline files by the end.
     let finalBaseline = state.activeAssets.map(\.id).filter { baselineSet.contains($0) }
     metrics.touchedAssetsThatMoved = finalBaseline.enumerated().filter { index, id in

@@ -108,7 +108,7 @@ private func asset(_ url: URL, loaded: Bool = false) -> LightboxAsset {
         return ImageProbe.dimensions(for: url)
     }
     func listed() throws -> LightboxAsset {
-        let signature = try #require(FileContentSignature(url: url))
+        guard let signature = FileContentSignature(url: url) else { throw CocoaError(.fileReadUnknown) }
         return LightboxAsset(originalName: "photo.jpg", width: 1, height: 1, tags: [], sourceURL: url,
             addedAt: .distantPast, contentModifiedAt: Date(timeIntervalSince1970: signature.modificationTime),
             fileSize: signature.fileSize, palette: MockPalette.imported[0], metadataLoaded: false)
@@ -150,4 +150,55 @@ private func asset(_ url: URL, loaded: Bool = false) -> LightboxAsset {
     var edited = listed
     edited.fileSize = 4
     #expect(SearchMetadataSnapshot.mergingStored(stored, into: [edited]) == [edited])
+}
+
+@Test @MainActor func metadataLoaderDoesNotPublishTheLastBatchTwice() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let url = folder.appendingPathComponent("test.jpg")
+    try writeJPEG(url, width: 18, height: 12)
+    let loader = AssetMetadataLoader(indexDatabaseURL: folder.appendingPathComponent("index.sqlite"))
+    var progress = [Int]()
+    loader.onBatch = { _, count, _ in progress.append(count) }
+    let targets = AssetMetadataLoader.targets(for: [asset(url)], metadataLimit: 1, tagLimit: 0, loadsFinderTags: false)
+    loader.start(.init(targets: targets, sourceID: "meta", folderURL: folder, refreshID: 1,
+                       startDelayMilliseconds: 0, pacing: .search))
+    await waitWhile { loader.isRunning }
+    #expect(progress == [1])
+}
+
+@Test @MainActor func metadataLoaderDiscardsDimensionsWhenReplacedDuringRead() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let url = folder.appendingPathComponent("image.jpg")
+    try writeJPEG(url, width: 30, height: 20)
+    let database = folder.appendingPathComponent("index.sqlite")
+    let loader = AssetMetadataLoader(indexDatabaseURL: database) { url in
+        let size = ImageProbe.dimensions(for: url)
+        do { try writeJPEG(url, width: 100, height: 200) } catch { Issue.record(error) }
+        return size
+    }
+    var widths = [CGFloat]()
+    loader.onBatch = { updates, _, _ in widths += updates.compactMap(\.width) }
+    let targets = AssetMetadataLoader.targets(for: [asset(url)], metadataLimit: 1, tagLimit: 0, loadsFinderTags: false)
+    loader.start(.init(targets: targets, sourceID: "meta", folderURL: folder, refreshID: 1, startDelayMilliseconds: 0))
+    await waitWhile { loader.isRunning }
+    #expect(ImageProbe.dimensions(for: url) == CGSize(width: 100, height: 200))
+    #expect(widths.isEmpty)
+    #expect(LightboxIndexStore(databaseURL: database).storedImageDimensions(paths: [url.path]).isEmpty)
+}
+
+@Test func metadataBatchAcceptsRepeatedIDsWithoutRepublishingUnchangedData() throws {
+    let url = URL(fileURLWithPath: "/tmp/test.jpg")
+    let image = asset(url)
+    let batch = AssetMetadataBatch([
+        AssetMetadataUpdate(id: image.id, url: url, width: 10, height: 20, tags: []),
+        AssetMetadataUpdate(id: image.id, url: url, width: 30, height: 40, tags: ["Red"], hasCameraRawSettings: true)
+    ])
+    let updated = try #require(batch.updated([image]))
+    #expect(updated[0].metadataLoaded && updated[0].width == 30 && updated[0].height == 40)
+    #expect(updated[0].tags == ["Red"] && updated[0].hasCameraRawSettings == true)
+    #expect(batch.updated(updated) == nil)
 }

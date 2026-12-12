@@ -9,12 +9,11 @@ enum FileTransferService {
         flush: @escaping @Sendable (URL) -> Int32? = { ExclusiveRename.flushTree(at: $0) }
     ) -> FileTransferResult {
         let fileManager = FileManager.default
-        let destinationFolder = request.destinationFolderURL.standardizedFileURL
+        let destinationFolder = request.destinationFolderURL
         var successes: [FileTransferSuccess] = []
         var failures: [FileTransferFailure] = []
         var wasCancelled = false
-        // A RAW's `.xmp` sidecars go with it (`RawSidecar`), also when selected with it.
-        let sourceURLs = RawSidecar.withoutCompanions(deduplicatedURLs(request.sourceURLs))
+        let sourceURLs = request.sourceURLs
 
         var isDirectory: ObjCBool = false
         guard fileManager.fileExists(atPath: destinationFolder.path, isDirectory: &isDirectory),
@@ -31,21 +30,20 @@ enum FileTransferService {
             )
         }
 
-        for sourceURL in sourceURLs {
+        for (index, source) in sourceURLs.enumerated() {
             if shouldCancel() {
                 wasCancelled = true
                 break
             }
-            let source = sourceURL.standardizedFileURL
-            progress(
-                FileTransferProgressUpdate(
-                    completedCount: successes.count + failures.count,
-                    totalCount: sourceURLs.count,
-                    currentName: source.lastPathComponent
-                )
-            )
+            func report(_ completed: Int) {
+                progress(.init(completedCount: completed, totalCount: sourceURLs.count,
+                               currentName: source.lastPathComponent))
+            }
+            report(index)
+            defer { if !wasCancelled { report(index + 1) } }
 
-            guard fileManager.fileExists(atPath: source.path) else {
+            var info = stat()
+            guard lstat(source.path, &info) == 0 else {
                 failures.append(FileTransferFailure(sourceURL: source, message: "Source item is unavailable"))
                 continue
             }
@@ -57,7 +55,13 @@ enum FileTransferService {
             }
 
             do {
-                let sidecars = RawSidecar.existing(for: source)
+                if info.st_mode & S_IFMT == S_IFDIR {
+                    var relationship = FileManager.URLRelationship.other
+                    try fileManager.getRelationship(&relationship, ofDirectoryAt: source.resolvingSymlinksInPath(),
+                                                    toItemAt: destinationFolder.resolvingSymlinksInPath())
+                    guard relationship == .other else { throw POSIXError(.EINVAL) }
+                }
+                let sidecars = info.st_mode & S_IFMT == S_IFREG ? RawSidecar.existing(for: source) : []
                 func sidecarDestinations(for destination: URL) -> [URL] {
                     sidecars.map { destination.deletingLastPathComponent().appendingPathComponent(
                         RawSidecar.name(of: $0, for: source, whenNamed: destination.lastPathComponent)) }
@@ -74,9 +78,9 @@ enum FileTransferService {
                     from: source,
                     to: preferredDestination,
                     operation: request.operation,
-                    fileManager: fileManager,
                     shouldCancel: shouldCancel,
-                    flush: flush
+                    flush: flush,
+                    alsoFree: sidecarDestinations
                 )
                 if let failureMessage = outcome.failureMessage {
                     failures.append(
@@ -91,7 +95,7 @@ enum FileTransferService {
                     // Not counted as items of their own; only a sidecar left behind is reported.
                     for (sidecar, destination) in zip(sidecars, sidecarDestinations(for: outcome.destinationURL)) {
                         let sidecarOutcome = try? transferItem(from: sidecar, to: destination, operation: request.operation,
-                                                               fileManager: fileManager, shouldCancel: { false }, flush: flush)
+                                                               shouldCancel: { false }, flush: flush)
                         if sidecarOutcome?.destinationURL != destination || sidecarOutcome?.failureMessage != nil {
                             failures.append(FileTransferFailure(
                                 sourceURL: sidecar,
@@ -107,14 +111,6 @@ enum FileTransferService {
             } catch {
                 failures.append(FileTransferFailure(sourceURL: source, message: error.localizedDescription))
             }
-
-            progress(
-                FileTransferProgressUpdate(
-                    completedCount: successes.count + failures.count,
-                    totalCount: sourceURLs.count,
-                    currentName: source.lastPathComponent
-                )
-            )
         }
 
         return FileTransferResult(
@@ -130,36 +126,34 @@ enum FileTransferService {
         from sourceURL: URL,
         to destinationURL: URL,
         operation: FileTransferOperation,
-        fileManager: FileManager,
         shouldCancel: @escaping @Sendable () -> Bool,
-        flush: @escaping @Sendable (URL) -> Int32?
+        flush: @escaping @Sendable (URL) -> Int32?,
+        alsoFree: ((URL) -> [URL])? = nil
     ) throws -> FileTransferItemOutcome {
-        if operation == .move {
-            var moveDestination = destinationURL
+        let folder = destinationURL.deletingLastPathComponent()
+        // RAW 每次避開撞名都要重查 XMP。附檔只能用已確定的名稱，否則留在來源。
+        func commit(_ item: URL) throws -> URL {
+            var target = destinationURL
             while true {
                 guard !shouldCancel() else { throw CancellationError() }
-                let renameError = ExclusiveRename.rename(sourceURL, to: moveDestination)
-                if renameError == 0 {
-                    return FileTransferItemOutcome(destinationURL: moveDestination)
+                let error = ExclusiveRename.rename(item, to: target)
+                if error == 0 { return target }
+                guard error == EEXIST, let alsoFree else {
+                    throw POSIXError(POSIXErrorCode(rawValue: error) ?? .EIO)
                 }
-                if renameError == EEXIST {
-                    moveDestination = try availableDestinationURL(
-                        for: sourceURL,
-                        in: destinationURL.deletingLastPathComponent(),
-                        operation: operation,
-                        shouldCancel: shouldCancel
-                    )
-                    continue
-                }
-                guard renameError == EXDEV else {
-                    throw POSIXError(POSIXErrorCode(rawValue: renameError) ?? .EIO)
-                }
-                break
+                target = try availableDestinationURL(for: sourceURL, in: folder, operation: operation,
+                                                     shouldCancel: shouldCancel, alsoFree: alsoFree)
             }
         }
 
+        if operation == .move {
+            do { return FileTransferItemOutcome(destinationURL: try commit(sourceURL)) }
+            catch let error as POSIXError where error.code == .EXDEV { /* 跨磁碟需先拷貝 */ }
+        }
+
         guard !shouldCancel() else { throw CancellationError() }
-        let temporaryURL = destinationURL.deletingLastPathComponent().appendingPathComponent(
+        let original = operation == .move ? try MoveSnapshot(at: sourceURL, shouldCancel: shouldCancel) : nil
+        let temporaryURL = folder.appendingPathComponent(
             ".lightbox-transfer-\(UUID().uuidString)",
             isDirectory: sourceURL.hasDirectoryPath
         )
@@ -167,31 +161,9 @@ enum FileTransferService {
         StaleTemporaryItems.registerInUse(temporaryURL)
         defer { StaleTemporaryItems.unregisterInUse(temporaryURL) }
         do {
-            try copyItemWithCancellation(
-                from: sourceURL,
-                to: temporaryURL,
-                fileManager: fileManager,
-                shouldCancel: shouldCancel
-            )
-            guard !shouldCancel() else { throw CancellationError() }
-
-            var committedDestination = destinationURL
-            while true {
-                guard !shouldCancel() else { throw CancellationError() }
-                let renameError = ExclusiveRename.rename(temporaryURL, to: committedDestination)
-                if renameError == 0 { break }
-                guard renameError == EEXIST else {
-                    throw POSIXError(POSIXErrorCode(rawValue: renameError) ?? .EIO)
-                }
-                committedDestination = try availableDestinationURL(
-                    for: sourceURL,
-                    in: destinationURL.deletingLastPathComponent(),
-                    operation: operation,
-                    shouldCancel: shouldCancel
-                )
-            }
-
-            if operation == .move {
+            try copyItemWithCancellation(from: sourceURL, to: temporaryURL, shouldCancel: shouldCancel)
+            let committedDestination = try commit(temporaryURL)
+            if let original {
                 // 先把複本寫入磁碟，才移除來源；失敗則保留來源並回報。
                 if let flushError = flush(committedDestination) {
                     return FileTransferItemOutcome(
@@ -200,7 +172,8 @@ enum FileTransferService {
                     )
                 }
                 do {
-                    try fileManager.removeItem(at: sourceURL)
+                    try original.verify(source: sourceURL, copy: committedDestination, shouldCancel: shouldCancel)
+                    try original.removeVerifiedItems(at: sourceURL)
                 } catch {
                     return FileTransferItemOutcome(
                         destinationURL: committedDestination,
@@ -210,7 +183,7 @@ enum FileTransferService {
             }
             return FileTransferItemOutcome(destinationURL: committedDestination)
         } catch {
-            try? fileManager.removeItem(at: temporaryURL)
+            try? FileManager.default.removeItem(at: temporaryURL)
             throw error
         }
     }
@@ -218,7 +191,6 @@ enum FileTransferService {
     private static func copyItemWithCancellation(
         from sourceURL: URL,
         to destinationURL: URL,
-        fileManager: FileManager,
         shouldCancel: @escaping @Sendable () -> Bool
     ) throws {
         guard let state = copyfile_state_alloc() else {
@@ -230,7 +202,9 @@ enum FileTransferService {
             FileCopyCancellationContext(shouldCancel: shouldCancel)
         )
         defer { cancellationContext.release() }
-        let callback: copyfile_callback_t = { _, _, _, _, _, context in
+        let callback: copyfile_callback_t = { _, stage, _, _, _, context in
+            // CONTINUE 會略過無法讀取的子檔案，甚至讓不完整的複本被當成搬移成功。
+            if stage == COPYFILE_ERR { return Int32(COPYFILE_QUIT) }
             guard let context else { return Int32(COPYFILE_CONTINUE) }
             let cancellation = Unmanaged<FileCopyCancellationContext>
                 .fromOpaque(context)
@@ -240,27 +214,15 @@ enum FileTransferService {
                 : Int32(COPYFILE_CONTINUE)
         }
         let callbackPointer = unsafeBitCast(callback, to: UnsafeRawPointer.self)
-        let callbackResult = copyfile_state_set(
-            state,
-            UInt32(COPYFILE_STATE_STATUS_CB),
-            callbackPointer
-        )
-        guard callbackResult == 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
-        let contextResult = copyfile_state_set(
-            state,
-            UInt32(COPYFILE_STATE_STATUS_CTX),
-            cancellationContext.toOpaque()
-        )
-        guard contextResult == 0 else {
+        guard copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CB), callbackPointer) == 0,
+              copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CTX), cancellationContext.toOpaque()) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
 
-        var isDirectory: ObjCBool = false
-        _ = fileManager.fileExists(atPath: sourceURL.path, isDirectory: &isDirectory)
-        var flags = copyfile_flags_t(COPYFILE_ALL | COPYFILE_EXCL)
-        if isDirectory.boolValue {
+        var info = stat()
+        guard lstat(sourceURL.path, &info) == 0 else { throw POSIXError(.ENOENT) }
+        var flags = copyfile_flags_t(COPYFILE_ALL | COPYFILE_EXCL | COPYFILE_NOFOLLOW)
+        if info.st_mode & S_IFMT == S_IFDIR {
             flags |= copyfile_flags_t(COPYFILE_RECURSIVE)
         }
 
@@ -331,15 +293,6 @@ enum FileTransferService {
         if errno == ENOENT { return false }
         throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }
-
-    private static func deduplicatedURLs(_ urls: [URL]) -> [URL] {
-        var seenPaths = Set<String>()
-        return urls.compactMap { url in
-            let standardized = url.standardizedFileURL
-            guard seenPaths.insert(standardized.path).inserted else { return nil }
-            return standardized
-        }
-    }
 }
 
 private struct FileTransferItemOutcome: Sendable {
@@ -352,5 +305,50 @@ private final class FileCopyCancellationContext: @unchecked Sendable {
 
     init(shouldCancel: @escaping @Sendable () -> Bool) {
         self.shouldCancel = shouldCancel
+    }
+}
+
+/// 只在跨磁碟搬移時保留來源狀態。改寫子檔案不會改變父資料夾的時間。
+private struct MoveSnapshot {
+    private let info: stat
+    private var children: [String: MoveSnapshot] = [:]
+
+    init(at url: URL, shouldCancel: () -> Bool) throws {
+        guard !shouldCancel() else { throw CancellationError() }
+        var status = stat()
+        guard lstat(url.path, &status) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        info = status
+        switch status.st_mode & S_IFMT {
+        case S_IFREG, S_IFLNK: break
+        case S_IFDIR:
+            for name in try FileManager.default.contentsOfDirectory(atPath: url.path) {
+                guard children[name] == nil else { throw POSIXError(.EEXIST) }
+                children[name] = try MoveSnapshot(at: url.appendingPathComponent(name), shouldCancel: shouldCancel)
+            }
+        default: throw POSIXError(.ENOTSUP)
+        }
+    }
+
+    func verify(source: URL, copy: URL, shouldCancel: () -> Bool) throws {
+        guard !shouldCancel() else { throw CancellationError() }
+        var target = stat()
+        let type = info.st_mode & S_IFMT
+        guard lstat(copy.path, &target) == 0, target.st_mode & S_IFMT == type,
+              type == S_IFDIR || target.st_size == info.st_size else { throw POSIXError(.EIO) }
+        for (name, child) in children {
+            try child.verify(source: source.appendingPathComponent(name), copy: copy.appendingPathComponent(name),
+                             shouldCancel: shouldCancel)
+        }
+        guard info.stillMatches(source.path) else { throw POSIXError(.ESTALE) }
+    }
+
+    /// 只移除已核對的項目。檢查後才加入的檔案會讓 rmdir 失敗，不能遞迴刪掉它。
+    func removeVerifiedItems(at url: URL) throws {
+        guard info.stillMatches(url.path) else { throw POSIXError(.ESTALE) }
+        for (name, child) in children {
+            try child.removeVerifiedItems(at: url.appendingPathComponent(name))
+        }
+        let result = info.st_mode & S_IFMT == S_IFDIR ? rmdir(url.path) : unlink(url.path)
+        guard result == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     }
 }

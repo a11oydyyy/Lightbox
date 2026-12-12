@@ -96,11 +96,27 @@ enum ExclusiveRename {
             if stillOwnsDestination() { _ = unlink(to) }
             return flushError
         }
+        guard stillOwnsDestination() else { return EEXIST }
+        guard source.stillMatches(from) else {
+            if stillOwnsDestination() { _ = unlink(to) }
+            return ESTALE
+        }
         if unlink(from) != 0 {
             let failure = errno
             if stillOwnsDestination() { _ = unlink(to) }
             return failure
         }
         return 0
+    }
+}
+
+extension stat {
+    /// 複製期間若來源被換掉或改寫，便不能再按原路徑移除它。
+    func stillMatches(_ path: UnsafePointer<CChar>) -> Bool {
+        var current = stat()
+        return lstat(path, &current) == 0 && current.st_dev == st_dev && current.st_ino == st_ino
+            && current.st_size == st_size && current.st_mtimespec.tv_sec == st_mtimespec.tv_sec
+            && current.st_mtimespec.tv_nsec == st_mtimespec.tv_nsec && current.st_ctimespec.tv_sec == st_ctimespec.tv_sec
+            && current.st_ctimespec.tv_nsec == st_ctimespec.tv_nsec
     }
 }

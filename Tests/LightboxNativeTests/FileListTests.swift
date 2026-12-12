@@ -150,12 +150,7 @@ private final class OpenedURLs {
     #expect(FileListMetrics.thumbnailRect(for: CGSize(width: 3000, height: 6000), in: square)
             == CGRect(x: 14.5, y: 20, width: 9, height: 18))
 
-    let suite = "LightboxListThumbnail-\(UUID())"
-    let defaults = UserDefaults(suiteName: suite)!
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let state = AppState(indexDatabaseURL: FileManager.default.temporaryDirectory
-                            .appendingPathComponent("LightboxListThumbnail-\(UUID()).sqlite"),
-                         libraryDefaults: defaults)
+    let state = makeTestAppState()
     #expect(state.previewSourceCornerRadius == RadiusTokens.card)
     state.setPreviewSpaceAssetFrameProvider(cornerRadius: FileListMetrics.thumbnailRadius) { [:] }
     #expect(state.previewSourceCornerRadius == FileListMetrics.thumbnailRadius)

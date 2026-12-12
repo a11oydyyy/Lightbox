@@ -84,7 +84,7 @@ struct GalleryAttributeFilter: Equatable, Hashable, Sendable, Codable {
                       filter.matchesPixelSize(longEdge: max(asset.width, asset.height)) else { return false }
             }
             if let addedRange {
-                guard asset.addedAt != .distantPast, addedRange.contains(asset.addedAt) else { return false }
+                guard (addedRange.start..<addedRange.end).contains(asset.addedAt) else { return false }
             }
             if filter.fileSize != .any {
                 guard let bytes = asset.fileSize, filter.matchesFileSize(bytes) else { return false }

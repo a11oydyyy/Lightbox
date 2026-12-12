@@ -364,9 +364,11 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
             titleButton.animator().alphaValue = visible ? 0 : 1
             activity.animator().alphaValue = visible ? 1 : 0
         } completionHandler: { [weak self] in
-            guard let self, self.activityTransitionGeneration == generation else { return }
-            self.isFadingActivity = false
-            self.needsLayout = true
+            Task { @MainActor in
+                guard let self, self.activityTransitionGeneration == generation else { return }
+                self.isFadingActivity = false
+                self.needsLayout = true
+            }
         }
     }
 
@@ -483,9 +485,11 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             view.animator().alphaValue = presented ? 1 : 0
         } completionHandler: { [weak self, weak view] in
-            guard let self, let view, self.presentedTargets[ObjectIdentifier(view)] == false else { return }
-            view.isHidden = true
-            view.alphaValue = 1
+            Task { @MainActor in
+                guard let self, let view, self.presentedTargets[ObjectIdentifier(view)] == false else { return }
+                view.isHidden = true
+                view.alphaValue = 1
+            }
         }
     }
 

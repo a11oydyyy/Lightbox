@@ -50,3 +50,27 @@ func failedSnapshotWriteKeepsThePreviousSnapshot(failingStep: String) throws {
                                          assets: [try asset("c.jpg")]))
     #expect(cachedNames(store) == ["c.jpg"])
 }
+
+@Test func failedDimensionBatchDoesNotCommitPartialResults() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let url = root.appendingPathComponent("index.sqlite")
+    let store = LightboxIndexStore(databaseURL: url)
+    var db: OpaquePointer?
+    #expect(sqlite3_open(url.path, &db) == SQLITE_OK)
+    defer { sqlite3_close(db) }
+    let trigger = """
+    CREATE TRIGGER refuse BEFORE INSERT ON image_dimensions WHEN NEW.path = '/b'
+    BEGIN SELECT RAISE(ABORT, 'refused'); END;
+    """
+    #expect(sqlite3_exec(db, trigger, nil, nil, nil) == SQLITE_OK)
+    let entries = ["/a", "/b"].map {
+        StoredImageDimensions(path: $0, signature: .init(modificationTime: 1, fileSize: 2), width: 10, height: 20)
+    }
+    store.storeImageDimensions(entries)
+    #expect(store.storedImageDimensions(paths: ["/a", "/b"]).isEmpty)
+    #expect(sqlite3_exec(db, "DROP TRIGGER refuse;", nil, nil, nil) == SQLITE_OK)
+    store.storeImageDimensions(entries)
+    #expect(store.storedImageDimensions(paths: ["/a", "/b"]).count == 2)
+}

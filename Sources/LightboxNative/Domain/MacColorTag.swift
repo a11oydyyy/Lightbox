@@ -27,6 +27,10 @@ struct MacColorTag: Identifiable, Hashable {
         order[tag] != nil
     }
 
+    static func firstRank(in tags: [String]) -> Int {
+        tags.reduce(Int.max) { min($0, order[$1] ?? Int.max) }
+    }
+
     static func sort(_ tags: [String]) -> [String] {
         tags.sorted { left, right in
             let leftOrder = order[left] ?? Int.max

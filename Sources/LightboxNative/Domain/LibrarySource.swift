@@ -102,20 +102,10 @@ enum LibraryFolderEntrySorter {
         _ rhs: LibraryFolderEntry,
         direction: GallerySortDirection
     ) -> Bool? {
-        let lhsRank = sortableTagRank(lhs)
-        let rhsRank = sortableTagRank(rhs)
+        let lhsRank = MacColorTag.firstRank(in: lhs.tags)
+        let rhsRank = MacColorTag.firstRank(in: rhs.tags)
         guard lhsRank != rhsRank else { return nil }
         return direction == .ascending ? lhsRank < rhsRank : lhsRank > rhsRank
-    }
-
-    private static func sortableTagRank(_ folder: LibraryFolderEntry) -> Int {
-        let sortedTags = MacColorTag.sort(folder.tags.filter(MacColorTag.isColorTag))
-        guard let firstTag = sortedTags.first,
-              let rank = MacColorTag.all.firstIndex(where: { $0.name == firstTag })
-        else {
-            return Int.max
-        }
-        return rank
     }
 
     private static func tieBreak(

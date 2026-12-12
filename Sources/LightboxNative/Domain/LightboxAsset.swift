@@ -177,10 +177,9 @@ struct FileContentSignature: Equatable, Hashable, Sendable {
         modificationTime == other.modificationTime && fileSize == other.fileSize
     }
 
-    /// For a size stored from `stat` against a listing's resource values:
-    /// the two round the modification time differently by well under 1ms.
+    /// stat 和目錄清單的浮點時間會有捨入誤差，只容許一微秒內的差距。
     func matchesStoredMetadata(_ other: FileContentSignature) -> Bool {
-        fileSize == other.fileSize && abs(modificationTime - other.modificationTime) < 0.001
+        fileSize == other.fileSize && abs(modificationTime - other.modificationTime) < 0.000_001
     }
 }
 
@@ -221,17 +220,17 @@ enum GalleryAssetSorter {
         case .size:
             return sorted(items, keys: items.map { $0.fileSize ?? 0 }, direction: direction)
         case .tag:
-            return sorted(items, keys: items.map(sortableTagRank), direction: direction)
+            return sorted(items, keys: items.map { MacColorTag.firstRank(in: $0.tags) }, direction: direction)
         case .fileName:
-            let ranks = nameRanks(items)
-            return sorted(items, keys: items.map { ranks[$0.originalName] ?? 0 }, direction: direction)
+            let ranks = nameRanks(Set(items.lazy.map(\.originalName)))
+            return sorted(items, keys: items.map { ranks[$0.originalName] ?? 0 }, direction: direction, byName: true)
         case .dimensions:
             return sorted(items, keys: items.map(pixelCount), direction: direction)
         case .type:
             // Parsing an escaped file URL during every comparison is expensive.
             // Keep keys local to this sort so renamed/replaced files cannot reuse stale keys.
             let types = items.map(fileType)
-            let ranks = localizedRanks(types)
+            let ranks = localizedRanks(Set(types))
             return sorted(items, keys: types.map { ranks[$0] ?? 0 }, direction: direction)
         }
     }
@@ -243,7 +242,8 @@ enum GalleryAssetSorter {
     private static func sorted<Key: Comparable>(
         _ items: [LightboxAsset],
         keys: [Key],
-        direction: GallerySortDirection
+        direction: GallerySortDirection,
+        byName: Bool = false
     ) -> [LightboxAsset] {
         let ascending = direction == .ascending
         var order = Array(items.indices)
@@ -259,14 +259,17 @@ enum GalleryAssetSorter {
         }
         guard !runs.isEmpty else { return order.map { items[$0] } }
 
-        let rankByName = nameRanks(items)
-        var nameRank = [Int](repeating: 0, count: items.count)
-        for run in runs {
-            for index in order[run] { nameRank[index] = rankByName[items[index].originalName] ?? 0 }
+        // 只有同值項目需要檔名排名。按檔名排時，同值只需再比較 ID。
+        var nameRank = [Int]()
+        if !byName {
+            let tied = runs.lazy.flatMap { order[$0] }
+            let ranks = nameRanks(Set(tied.map { items[$0].originalName }))
+            nameRank = [Int](repeating: 0, count: items.count)
+            for index in tied { nameRank[index] = ranks[items[index].originalName] ?? 0 }
         }
         for run in runs {
             order[run].sort { lhs, rhs in
-                if nameRank[lhs] != nameRank[rhs] {
+                if !byName && nameRank[lhs] != nameRank[rhs] {
                     return ascending ? nameRank[lhs] < nameRank[rhs] : nameRank[lhs] > nameRank[rhs]
                 }
                 return compareText(items[lhs].id, items[rhs].id, direction: direction) ?? false
@@ -275,22 +278,17 @@ enum GalleryAssetSorter {
         return order.map { items[$0] }
     }
 
-    /// Ranks of every name in `items`, from a small cache: ranking thousands
-    /// of names took ~35 ms, and every sort field (as a tie-break) and every
-    /// rebuild of the same folder needs the same ranks. Only relative order
-    /// matters, so ranks over all names also order any subset.
-    private static func nameRanks(_ items: [LightboxAsset]) -> [String: Int] {
-        let names = Set(items.map(\.originalName))
+    private static func nameRanks(_ names: Set<String>) -> [String: Int] {
         let locale = Locale.current.identifier
         if let cached = NameRankCache.shared.ranks(for: names, locale: locale) { return cached }
-        let ranks = localizedRanks(Array(names))
+        let ranks = localizedRanks(names)
         NameRankCache.shared.store(ranks, for: names, locale: locale)
         return ranks
     }
 
     /// Dense ranks under `localizedStandardCompare`; values it treats as equal share a rank.
-    private static func localizedRanks(_ values: [String]) -> [String: Int] {
-        let unique = Set(values).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    private static func localizedRanks(_ values: Set<String>) -> [String: Int] {
+        let unique = values.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         var ranks: [String: Int] = [:]
         ranks.reserveCapacity(unique.count)
         var rank = 0
@@ -309,16 +307,6 @@ enum GalleryAssetSorter {
         let order = lhs.localizedStandardCompare(rhs)
         guard order != .orderedSame else { return nil }
         return direction == .ascending ? order == .orderedAscending : order == .orderedDescending
-    }
-
-    private static func sortableTagRank(_ asset: LightboxAsset) -> Int {
-        firstTagRank(asset) ?? Int.max
-    }
-
-    private static func firstTagRank(_ asset: LightboxAsset) -> Int? {
-        let sortedTags = MacColorTag.sort(asset.tags.filter(MacColorTag.isColorTag))
-        guard let firstTag = sortedTags.first else { return nil }
-        return MacColorTag.all.firstIndex { $0.name == firstTag }
     }
 
     private static func pixelCount(_ asset: LightboxAsset) -> CGFloat {

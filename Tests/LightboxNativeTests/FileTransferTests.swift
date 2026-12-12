@@ -545,3 +545,74 @@ func fileTransferSkipsDanglingSymlinks(operation: FileTransferOperation) throws 
     }
     #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path).count == 3)
 }
+
+@Test func fileTransferRejectsIncompleteDirectoryCopies() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let source = root.appendingPathComponent("album", isDirectory: true)
+    let target = root.appendingPathComponent("target", isDirectory: true)
+    try fm.createDirectory(at: source, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+    try fm.createDirectory(at: target, withIntermediateDirectories: true)
+    let blocked = source.appendingPathComponent("unreadable.jpg")
+    try Data([1]).write(to: blocked)
+    try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: blocked.path)
+    defer { _ = chmod(blocked.path, 0o600) }
+    guard !fm.isReadableFile(atPath: blocked.path) else { return }
+    let deadline = Date().addingTimeInterval(2)
+    let result = FileTransferService.perform(.init(sourceURLs: [source], destinationFolderURL: target, operation: .copy),
+        progress: { _ in }, shouldCancel: { Date() > deadline })
+    #expect(!result.wasCancelled)
+    #expect(result.successes.isEmpty)
+    #expect(result.failures.count == 1)
+    #expect(try fm.contentsOfDirectory(atPath: target.path).isEmpty)
+}
+
+@Test func fileTransferProtectsTheSourceTreeAndPreservesImageData() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let source = root.appendingPathComponent("album", isDirectory: true)
+    let nested = source.appendingPathComponent("nested", isDirectory: true)
+    let target = root.appendingPathComponent("target", isDirectory: true)
+    let alias = root.appendingPathComponent("alias")
+    try fm.createDirectory(at: nested, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+    try fm.createDirectory(at: target, withIntermediateDirectories: true)
+    try fm.createSymbolicLink(at: alias, withDestinationURL: nested)
+    let photo = source.appendingPathComponent("photo.png")
+    let bitmap = try #require(makeTestImage(size: 32)?.representations.first as? NSBitmapImageRep)
+    let bytes = try #require(bitmap.representation(using: .png, properties: [:]))
+    try bytes.write(to: photo)
+    for folder in [source, nested, alias] {
+        let deadline = Date().addingTimeInterval(1)
+        let result = FileTransferService.perform(.init(sourceURLs: [source], destinationFolderURL: folder, operation: .copy),
+            progress: { _ in }, shouldCancel: { Date() > deadline })
+        #expect(result.failures.count == 1 && !result.wasCancelled && result.successes.isEmpty)
+    }
+    #expect(try fm.contentsOfDirectory(atPath: nested.path).isEmpty)
+    let result = FileTransferService.perform(.init(sourceURLs: [source], destinationFolderURL: target, operation: .copy),
+                                             progress: { _ in })
+    let output = try #require(result.successes.first?.destinationURL.appendingPathComponent("photo.png"))
+    #expect(try Data(contentsOf: photo) == bytes)
+    #expect(try Data(contentsOf: output) == bytes)
+    let imageSource = try #require(CGImageSourceCreateWithURL(output as CFURL, nil))
+    let image = try #require(CGImageSourceCreateImageAtIndex(imageSource, 0, nil))
+    #expect(image.width == 32 && image.height == 32)
+}
+
+@Test func fileTransferCopiesALinkWithoutFollowingItsTarget() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let target = root.appendingPathComponent("target")
+    try fm.createDirectory(at: target, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+    let file = root.appendingPathComponent("original.jpg")
+    try Data([7]).write(to: file)
+    let link = root.appendingPathComponent("link.jpg")
+    try fm.createSymbolicLink(at: link, withDestinationURL: file)
+    let result = FileTransferService.perform(.init(sourceURLs: [link], destinationFolderURL: target, operation: .copy),
+                                             progress: { _ in })
+    let output = try #require(result.successes.first?.destinationURL)
+    #expect(try fm.destinationOfSymbolicLink(atPath: output.path) == fm.destinationOfSymbolicLink(atPath: link.path))
+    #expect(try Data(contentsOf: file) == Data([7]))
+}

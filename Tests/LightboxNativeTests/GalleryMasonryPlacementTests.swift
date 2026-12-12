@@ -162,6 +162,13 @@ private func placementAsset(_ index: Int) -> LightboxAsset {
 @MainActor private final class MasonryGeometryModel: ObservableObject {
     @Published var assets = (0..<3).map(placementAsset)
     var reportedFrames: [LightboxAsset.ID: CGRect] = [:]
+    var gridOrigin: CGPoint?
+
+    // 卡片座標相對於 GalleryContent。視窗像素對齊後，網格原點可能有小數位。
+    var expectedFrames: [LightboxAsset.ID: CGRect]? {
+        guard let gridOrigin else { return nil }
+        return placement.frames.mapValues { $0.offsetBy(dx: gridOrigin.x, dy: gridOrigin.y) }
+    }
 
     var placement: GalleryMasonryPlacement {
         GalleryMasonryPlacement(columns: [assets], itemWidth: 100, spacing: 12, orderedAssets: assets)
@@ -179,6 +186,8 @@ private struct MasonryGeometryHost: View {
                     isScaling: false, revealAssetIDs: [], framesChanged: { frames, _, _, _ in
                         model.reportedFrames = frames
                     }) { _ in Color.clear }
+                    .onGeometryChange(for: CGPoint.self) { $0.frame(in: .named("GalleryContent")).origin }
+                        action: { model.gridOrigin = $0 }
                     .frame(width: 100, height: placement.height)
             }
             .coordinateSpace(name: "GalleryContent")
@@ -205,12 +214,12 @@ private struct MasonryGeometryHost: View {
     }
     try await settle()
     let originalHeight = model.placement.height
-    #expect(model.reportedFrames == model.placement.frames)
+    #expect(model.reportedFrames == model.expectedFrames)
 
     model.assets.reverse()
     try await settle()
     #expect(model.placement.height == originalHeight)
-    #expect(model.reportedFrames == model.placement.frames)
+    #expect(model.reportedFrames == model.expectedFrames)
 
     var updated = model.assets
     let firstHeight = updated[0].height
@@ -219,7 +228,7 @@ private struct MasonryGeometryHost: View {
     model.assets = updated
     try await settle()
     #expect(model.placement.height == originalHeight)
-    #expect(model.reportedFrames == model.placement.frames)
+    #expect(model.reportedFrames == model.expectedFrames)
 
     let removedID = updated[0].id
     let old = updated[0]
@@ -229,7 +238,7 @@ private struct MasonryGeometryHost: View {
     model.assets = updated
     try await settle()
     #expect(model.placement.height == originalHeight)
-    #expect(model.reportedFrames == model.placement.frames)
+    #expect(model.reportedFrames == model.expectedFrames)
     #expect(model.reportedFrames[removedID] == nil)
 }
 

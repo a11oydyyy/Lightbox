@@ -97,64 +97,28 @@ extension AppState {
             return
         }
 
-        let updatesByID = Dictionary(uniqueKeysWithValues: updates.map { ($0.id, $0) })
-        var didChange = false
+        let batch = AssetMetadataBatch(updates)
+        let searchUpdates = searchResultAssets.flatMap(batch.updated)
+        let folderUpdates = batch.updated(assets)
+        if let searchUpdates { searchResultAssets = searchUpdates }
+        if let preview = previewAssetSnapshot.flatMap(batch.updated) { previewAssetSnapshot = preview }
 
-        func apply(_ asset: inout LightboxAsset) -> Bool {
-            guard let update = updatesByID[asset.id] else { return false }
-            let previous = asset
-            if let width = update.width, let height = update.height {
-                asset.width = width
-                asset.height = height
-                asset.metadataLoaded = true
-            }
-            if let tags = update.tags { asset.tags = tags }
-            if let edited = update.hasCameraRawSettings { asset.hasCameraRawSettings = edited }
-            return asset != previous
-        }
-
-        if var searchResultAssets {
-            for index in searchResultAssets.indices {
-                if apply(&searchResultAssets[index]) { didChange = true }
-            }
-            if didChange {
-                self.searchResultAssets = searchResultAssets
-            }
-        }
-
-        // Publish one complete batch: mutating @Published array elements separately
-        // rebuilds and sorts the entire gallery after every field assignment.
-        var nextAssets = assets
-        var assetsChanged = false
-        for index in nextAssets.indices {
-            if apply(&nextAssets[index]) { assetsChanged = true }
-        }
-
-        if var previewAssetSnapshot, apply(&previewAssetSnapshot) {
-            self.previewAssetSnapshot = previewAssetSnapshot
-        }
-
-        if assetsChanged {
+        if let folderUpdates {
             // Commit the direct-folder fields without rebuilding the recursive
             // snapshot through assets.didSet as well as the metadata path below.
             isApplyingSearchMetadata = true
-            assets = nextAssets
+            assets = folderUpdates
             isApplyingSearchMetadata = false
         }
-        if assetsChanged || didChange {
+        if folderUpdates != nil || searchUpdates != nil {
             rebuildLibraryColorTags()
             if selectedFilter == .all, sortField != .tag, sortField != .dimensions, !attributeFilter.isActive {
                 // Only dimensions/tags changed. Keep membership, navigation IDs,
                 // group titles and order; do not standardize every file URL again.
-                var visibleAssets = cachedActiveAssets
-                var visibleChanged = false
-                for index in visibleAssets.indices {
-                    if apply(&visibleAssets[index]) { visibleChanged = true }
-                }
-                if visibleChanged {
-                    for groupIndex in cachedSearchAssetGroups.indices {
-                        for assetIndex in cachedSearchAssetGroups[groupIndex].assets.indices {
-                            _ = apply(&cachedSearchAssetGroups[groupIndex].assets[assetIndex])
+                if let visibleAssets = batch.updated(cachedActiveAssets) {
+                    for index in cachedSearchAssetGroups.indices {
+                        if let updated = batch.updated(cachedSearchAssetGroups[index].assets) {
+                            cachedSearchAssetGroups[index].assets = updated
                         }
                     }
                     activeAssetsRevision &+= 1

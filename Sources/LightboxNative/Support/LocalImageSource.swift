@@ -217,7 +217,7 @@ enum LocalImageSource {
         initialMetadataLimit: Int = 0,
         showsHiddenItems: Bool = false,
         includesOtherFiles: Bool = false,
-        cachedDimensions: [String: CachedAssetDimensions] = [:]
+        cachedDimensions: [String: StoredImageDimensions] = [:]
     ) -> LocalFolderSnapshot {
         let readStartedAt = Date()
         let posixResult = posixDirectoryEntries(
@@ -300,7 +300,7 @@ enum LocalImageSource {
 
             let index = assets.count
             let fallbackSize = MockLibrary.importFallbackSizes[index % MockLibrary.importFallbackSizes.count]
-            let cachedSize = cachedDimensions[url.standardizedFileURL.path]
+            let bytes = fileSize(from: values)
             let size: CGSize
             let metadataLoaded: Bool
             if !isImage {
@@ -310,8 +310,11 @@ enum LocalImageSource {
             } else if probeMetadata {
                 size = ImageProbe.dimensions(for: url) ?? fallbackSize
                 metadataLoaded = true
-            } else if let cachedSize {
-                size = CGSize(width: cachedSize.width, height: cachedSize.height)
+            } else if !cachedDimensions.isEmpty, let cached = cachedDimensions[url.standardizedFileURL.path],
+                      let listed = FileContentSignature(modificationTime: values?.contentModificationDate?.timeIntervalSince1970,
+                                                        fileSize: bytes),
+                      cached.signature.matchesStoredMetadata(listed) {
+                size = CGSize(width: cached.width, height: cached.height)
                 metadataLoaded = true
             } else {
                 size = Self.pendingMetadataSize
@@ -326,7 +329,7 @@ enum LocalImageSource {
                 sourceURL: url,
                 addedAt: addedAt,
                 contentModifiedAt: values?.contentModificationDate,
-                fileSize: fileSize(from: values),
+                fileSize: bytes,
                 palette: MockPalette.imported[index % MockPalette.imported.count],
                 metadataLoaded: metadataLoaded
             ))

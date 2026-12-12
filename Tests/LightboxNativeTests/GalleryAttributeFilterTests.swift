@@ -190,3 +190,16 @@ private func matching(_ filter: GalleryAttributeFilter, _ assets: [LightboxAsset
     #expect(text.chip(GalleryAttributeFilter(kind: .raw, cameraRaw: .edited)) == "已篩選 2 項")
     #expect(FilterText(.english).chip(GalleryAttributeFilter(addedDate: .thisWeek)) == "Added This Week")
 }
+
+@Test func attributeDateRangeExcludesNextPeriodStart() throws {
+    let periods: [(GalleryAttributeFilter.AddedDate, Calendar.Component)] = [
+        (.today, .day), (.thisWeek, .weekOfYear), (.thisMonth, .month), (.thisYear, .year)
+    ]
+    for (filter, component) in periods {
+        let range = try #require(calendar.dateInterval(of: component, for: now))
+        var first = file("first.jpg"), next = file("next.jpg")
+        first.addedAt = range.start
+        next.addedAt = range.end
+        #expect(matching(.init(addedDate: filter), [first, next]) == ["first.jpg"])
+    }
+}

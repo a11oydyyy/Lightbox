@@ -27,8 +27,6 @@ final class FileTransferController {
     private var task: Task<Void, Never>?
     private var dismissTask: Task<Void, Never>?
     private var failures: [FileTransferFailure] = []
-    private var failureCount: Int { failures.count }
-    private var firstFailureName: String? { failures.first?.sourceURL.lastPathComponent }
 
     init(executor: @escaping Executor) {
         self.executor = executor
@@ -74,7 +72,7 @@ final class FileTransferController {
             phase: .active,
             completedCount: 0,
             totalCount: request.sourceURLs.count,
-            failedCount: failureCount,
+            failedCount: failures.count,
             currentName: request.sourceURLs.first?.lastPathComponent ?? "",
             failures: failures
         )
@@ -87,7 +85,7 @@ final class FileTransferController {
         }
         task = Task.detached(priority: .userInitiated) { [weak self] in
             let result = executor(request, progressHandler)
-            await self?.finish(result)
+            await self?.finish(result, request: request)
         }
     }
 
@@ -100,7 +98,7 @@ final class FileTransferController {
         self.progress = progress
     }
 
-    private func finish(_ result: FileTransferResult) {
+    private func finish(_ result: FileTransferResult, request: FileTransferRequest) {
         guard var progress, progress.requestID == result.requestID else {
             task = nil
             startNextIfNeeded()
@@ -109,27 +107,31 @@ final class FileTransferController {
 
         onResult(result)
         failures += result.failures
-        progress.completedCount = result.successes.count + result.failures.count
-        progress.failedCount = failureCount
-        progress.failures = failures
-        if result.wasCancelled {
-            markFinished(&progress, cancelled: true)
-        }
         task = nil
-
-        if !queue.isEmpty {
-            self.progress = progress
+        guard queue.isEmpty else {
             startNextIfNeeded()
             return
         }
 
-        if !result.wasCancelled {
-            markFinished(&progress, cancelled: false)
+        // 取消時只計已處理的主檔，附檔失敗不能算成下一張照片。
+        if result.wasCancelled && !result.failures.isEmpty {
+            let sources = Set(request.sourceURLs)
+            progress.completedCount = result.successes.count + result.failures.count { sources.contains($0.sourceURL) }
+        } else {
+            progress.completedCount = result.wasCancelled ? result.successes.count : progress.totalCount
+        }
+        progress.failedCount = failures.count
+        progress.failures = failures
+        if let first = failures.first {
+            progress.phase = .failed
+            progress.currentName = first.sourceURL.lastPathComponent
+        } else {
+            progress.phase = result.wasCancelled ? .cancelled : .completed
         }
         self.progress = progress
 
         // Failures stay until dismissed; anything else goes away by itself.
-        if failureCount == 0 {
+        if failures.isEmpty {
             let requestID = result.requestID
             dismissTask?.cancel()
             dismissTask = Task { @MainActor [weak self] in
@@ -137,17 +139,6 @@ final class FileTransferController {
                 guard !Task.isCancelled, let self, self.progress?.requestID == requestID else { return }
                 self.progress = nil
             }
-        }
-    }
-
-    /// Failed (naming the first failure) when anything in the batch failed;
-    /// otherwise cancelled or completed.
-    private func markFinished(_ progress: inout FileTransferProgress, cancelled: Bool) {
-        if failureCount > 0 {
-            progress.phase = .failed
-            progress.currentName = firstFailureName ?? ""
-        } else {
-            progress.phase = cancelled ? .cancelled : .completed
         }
     }
 }

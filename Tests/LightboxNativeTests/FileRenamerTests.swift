@@ -18,6 +18,9 @@ private func contents(_ folder: URL) throws -> [String: String] {
 }
 
 @Test func batchRuleNamesKeepExtensions() {
+    #expect(FileRenamer.names(for: ["a.jpg", "b.jpg"], rule: .format(name: "", start: .max))
+        == ["\(Int.max).jpg", "\(UInt(Int.max) + 1).jpg"])
+    #expect(FileRenamer.issue(inName: "a\0b.jpg") == .invalidCharacter)
     let names = ["IMG_0001.JPG", "IMG_0002.jpg", "notes", "archive.tar.gz"]
     #expect(FileRenamer.names(for: names, rule: .replace(find: "IMG_", with: "京都 ")) ==
             ["京都 0001.JPG", "京都 0002.jpg", "notes", "archive.tar.gz"])

@@ -413,3 +413,35 @@ import SQLite3
     #expect(mode == "wal")
     _ = store
 }
+
+@Test func folderScanValidatesCachedDimensionsAgainstItsOwnListing() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let url = root.appendingPathComponent("a.jpg")
+    try Data([1]).write(to: url)
+    let source = LibrarySource.favorites(rootURL: root)
+    let probes = TestCounter()
+    let store = LightboxIndexStore(databaseURL: root.appendingPathComponent("index.sqlite")) {
+        probes.increment()
+        return FileContentSignature(url: $0)
+    }
+    func scan(_ cached: [String: StoredImageDimensions]) throws -> LightboxAsset {
+        let snapshot = LocalImageSource.loadFolderSnapshot(in: root, sourceID: source.id, rootURL: root,
+                                                            probeMetadata: false, cachedDimensions: cached)
+        return try #require(snapshot.assets.first)
+    }
+    var asset = try scan([:])
+    asset.width = 60
+    asset.height = 40
+    asset.metadataLoaded = true
+    #expect(store.replaceVisibleSnapshot(source: source, folderURL: root, folders: [], assets: [asset]))
+    let cached = store.cachedDimensions(sourceID: source.id, parentPath: root.path, validateDuringScan: true)
+    #expect(probes.count == 0)
+    let reused = try scan(cached)
+    #expect(reused.metadataLoaded && reused.width == 60 && reused.height == 40)
+    try Data([2, 3]).write(to: url)
+    #expect(try !scan(cached).metadataLoaded)
+    #expect(store.replaceVisibleSnapshot(source: source, folderURL: root, folders: [], assets: [asset]))
+    #expect(store.cachedDimensions(sourceID: source.id, parentPath: root.path).isEmpty)
+}

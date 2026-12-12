@@ -535,7 +535,7 @@ private struct GalleryContentView: View {
         assetFrames: [LightboxAsset.ID: CGRect]? = nil
     ) {
         let plan = makeRenderPlan(viewportHeight: viewportHeight, assetFrames: assetFrames)
-        scrollGeometry.replaceRenderPlan(plan)
+        _ = scrollGeometry.replaceRenderPlan(plan)
         let profile = GalleryPerformanceProfile.current
         scrollGeometry.imageLoading.update(
             plan: plan,

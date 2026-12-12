@@ -64,7 +64,7 @@ extension AppState {
             completion(issue)
             return
         }
-        let changed = items.filter { $0.newName != $0.url.lastPathComponent }
+        let changed = items.filter(\.changesName)
         guard !changed.isEmpty else {
             completion(nil)
             return
@@ -156,7 +156,7 @@ extension AppState {
             completion(issue)
             return
         }
-        guard item.newName != item.url.lastPathComponent else {
+        guard item.changesName else {
             completion(nil)
             return
         }

@@ -6,10 +6,23 @@ enum FileTransferOperation: String, Equatable, Sendable {
 }
 
 struct FileTransferRequest: Identifiable, Equatable, Sendable {
-    var id = UUID()
-    var sourceURLs: [URL]
-    var destinationFolderURL: URL
-    var operation: FileTransferOperation
+    let id = UUID()
+    let sourceURLs: [URL]
+    let destinationFolderURL: URL
+    let operation: FileTransferOperation
+
+    init(sourceURLs: [URL], destinationFolderURL: URL, operation: FileTransferOperation) {
+        // 佇列與實際傳輸共用同一份清單，RAW 附檔不另計進度。
+        var seen = Set<String>()
+        let files = sourceURLs.compactMap { url -> URL? in
+            guard url.isFileURL else { return nil }
+            let file = url.standardizedFileURL
+            return seen.insert(file.path).inserted ? file : nil
+        }
+        self.sourceURLs = RawSidecar.withoutCompanions(files)
+        self.destinationFolderURL = destinationFolderURL.standardizedFileURL
+        self.operation = operation
+    }
 }
 
 struct FileTransferProgressUpdate: Equatable, Sendable {

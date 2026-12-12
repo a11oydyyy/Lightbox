@@ -170,8 +170,7 @@ extension AppState {
             let startedAt = Date()
             Self.logger.info("refresh[\(refreshID)] scan task start source=\(source.id, privacy: .public) sourceKind=\(source.kind.rawValue, privacy: .public) folder=\(folderURL.path, privacy: .public)")
             let cachedDimensions = metadataStore.cachedDimensions(
-                sourceID: source.id,
-                parentPath: folderURL.path
+                sourceID: source.id, parentPath: folderURL.path, validateDuringScan: true
             )
             // Attached SSDs are local volumes too. Keep network-volume caution,
             // without delaying dimension hydration for every /Volumes path.
@@ -546,35 +545,7 @@ extension AppState {
 
         Self.logger.info("refresh[\(refreshID)] metadata batch processed=\(processedCount)/\(totalCount) updates=\(updates.count)")
 
-        let updatesByID = Dictionary(uniqueKeysWithValues: updates.map { ($0.id, $0) })
-        var nextAssets = assets
-        var changed = false
-
-        for index in nextAssets.indices {
-            guard let update = updatesByID[nextAssets[index].id] else { continue }
-            // Only real changes: a revisit reads the same tags and stored
-            // sizes back, and each change re-filters the whole gallery.
-            if let width = update.width, let height = update.height,
-               nextAssets[index].width != width || nextAssets[index].height != height
-                || !nextAssets[index].metadataLoaded {
-                nextAssets[index].width = width
-                nextAssets[index].height = height
-                nextAssets[index].metadataLoaded = true
-                changed = true
-            }
-            if let tags = update.tags, nextAssets[index].tags != tags {
-                nextAssets[index].tags = tags
-                changed = true
-            }
-            if let edited = update.hasCameraRawSettings, nextAssets[index].hasCameraRawSettings != edited {
-                nextAssets[index].hasCameraRawSettings = edited
-                changed = true
-            }
-        }
-
-        if changed {
-            assets = nextAssets
-        }
+        if let updated = AssetMetadataBatch(updates).updated(assets) { assets = updated }
     }
 
     /// Whether sizes are still being read for what is on screen: a size

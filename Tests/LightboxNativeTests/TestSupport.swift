@@ -8,7 +8,12 @@ import ImageIO
 import SQLite3
 @testable import LightboxNative
 
-@testable import LightboxNative
+// Foundation 不一定採用 TMPDIR。只收回此測試程序建立的索引目錄。
+private let testIndexRoot: URL = {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("LightboxTestIndexes-\(UUID())", isDirectory: true)
+    atexit { try? FileManager.default.removeItem(at: testIndexRoot) }
+    return root
+}()
 
 final class LightboxTestUserDefaults: UserDefaults {
     private let storageLock = NSLock()
@@ -81,7 +86,7 @@ func makeTestAppState(
         FileTransferService.perform(request, progress: progress)
     }
 ) -> AppState {
-    let databaseURL = indexDatabaseURL ?? FileManager.default.temporaryDirectory
+    let databaseURL = indexDatabaseURL ?? testIndexRoot
         .appendingPathComponent("LightboxAppStateTests-\(UUID().uuidString)", isDirectory: true)
         .appendingPathComponent("index.sqlite")
     let defaults = libraryDefaults ?? LightboxTestUserDefaults()!

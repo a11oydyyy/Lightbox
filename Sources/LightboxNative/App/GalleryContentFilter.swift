@@ -26,22 +26,18 @@ enum GalleryContentFilter {
         locale: String = Locale.current.identifier,
         reusing sorted: SortedSource?
     ) -> (assets: [LightboxAsset], sorted: SortedSource?) {
+        let keeps = filter == .all && query.isEmpty && !attributes.isActive
         let reusesSort = filter != .trash && sorted?.field == field && sorted?.direction == direction
             && sorted?.locale == locale && sorted?.source == source
+        if keeps, reusesSort, let sorted { return (sorted.assets, sorted) }
         let candidates = reusesSort ? (sorted?.assets ?? source) : source
-        let filtered: [LightboxAsset] = switch filter {
-        case .all:
-            candidates.filter { !$0.isDeleted }
-        case .tag(let tag):
-            candidates.filter { !$0.isDeleted && $0.tags.contains(tag) }
-        case .trash:
-            candidates.filter(\.isDeleted)
+        let matchesAttributes = attributes.isActive && filter != .trash ? attributes.matcher() : nil
+        let matches = candidates.filter { asset in
+            guard asset.isDeleted == (filter == .trash) else { return false }
+            if case .tag(let tag) = filter, !asset.tags.contains(tag) { return false }
+            return matchesAttributes?(asset) != false && (query.isEmpty || query.matches(asset))
         }
-        let attributeMatches = attributes.isActive && filter != .trash
-            ? filtered.filter(attributes.matcher()) : filtered
-        let matches = query.isEmpty ? attributeMatches : attributeMatches.filter(query.matches)
         let ordered = reusesSort ? matches : GalleryAssetSorter.sorted(matches, field: field, direction: direction)
-        let keeps = filter == .all && query.isEmpty && !attributes.isActive
         return (ordered, keeps ? SortedSource(source: source, field: field, direction: direction, locale: locale, assets: ordered) : nil)
     }
 
@@ -70,16 +66,13 @@ enum GalleryContentFilter {
     static func colorTags(in assets: [LightboxAsset], and extra: [LightboxAsset] = []) -> [MacColorTag] {
         let all = MacColorTag.all
         var names = Set<String>()
-        let colorNames = Set(all.map(\.name))
-        var seen = 0
         for list in [assets, extra] {
             for asset in list where !asset.isDeleted {
-                for tag in asset.tags where colorNames.contains(tag) && names.insert(tag).inserted {
-                    seen += 1
+                for tag in asset.tags where MacColorTag.isColorTag(tag) {
+                    names.insert(tag)
+                    if names.count == all.count { return all }
                 }
-                if seen == colorNames.count { break }
             }
-            if seen == colorNames.count { break }
         }
         return all.filter { names.contains($0.name) }
     }

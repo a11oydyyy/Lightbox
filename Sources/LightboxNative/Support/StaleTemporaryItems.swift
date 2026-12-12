@@ -21,9 +21,11 @@ enum StaleTemporaryItems {
     }
 
     static func kind(ofName name: String) -> Kind? {
-        if name.hasPrefix(".lightbox-transfer-") || name.hasPrefix(".lightbox-export-") { return .partialCopy }
-        if name.hasPrefix(renamePrefix) { return .renamedOriginal }
-        return nil
+        // 掃描資料夾會自動把殘檔移到垃圾桶，不能只靠前綴判斷。
+        for prefix in [".lightbox-transfer-", ".lightbox-export-"] where name.hasPrefix(prefix) {
+            return UUID(uuidString: String(name.dropFirst(prefix.count))) == nil ? nil : .partialCopy
+        }
+        return parseRenameLeftover(name) == nil ? nil : .renamedOriginal
     }
 
     // MARK: In-use registry
@@ -88,7 +90,7 @@ enum StaleTemporaryItems {
     static func restoredName(forTemporaryName name: String) -> String {
         let leftover = parseRenameLeftover(name)
         if let original = leftover?.original, !original.isEmpty, original != ".", original != "..",
-           !original.contains("/"), kind(ofName: original) == nil {
+           !original.contains("/"), !original.hasPrefix(".lightbox-") {
             return original
         }
         return "Recovered \(leftover?.index ?? 0)"

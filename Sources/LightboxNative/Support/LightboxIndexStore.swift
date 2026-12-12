@@ -3,11 +3,6 @@ import CoreGraphics
 import OSLog
 import SQLite3
 
-struct CachedAssetDimensions: Sendable {
-    var width: CGFloat
-    var height: CGFloat
-}
-
 struct IndexedAssetDimensions: Sendable {
     var url: URL
     var width: CGFloat
@@ -105,6 +100,8 @@ final class LightboxIndexStore {
         }
         Self.logger.info("index snapshot begin source=\(source.id, privacy: .public) kind=\(source.kind.rawValue, privacy: .public) folder=\(folderURL.path, privacy: .public) folders=\(folders.count) assets=\(assets.count)")
         guard exec("BEGIN IMMEDIATE TRANSACTION;", context: "snapshot begin") else { return false }
+        guard let insert = prepareStatement(Self.insertItemSQL) else { return rollBack("prepare") }
+        defer { sqlite3_finalize(insert) }
         let deleteStartedAt = Date()
         guard deleteItems(sourceID: source.id, parentPath: folderURL.path) else { return rollBack("delete") }
         let deleteSeconds = Date().timeIntervalSince(deleteStartedAt)
@@ -119,7 +116,7 @@ final class LightboxIndexStore {
             let resourceStartedAt = Date()
             let mtime = modificationTime(for: folder.url)
             folderResourceSeconds += Date().timeIntervalSince(resourceStartedAt)
-            guard insertItem(
+            guard insertItem(insert,
                 id: folder.id,
                 sourceID: source.id,
                 path: folder.url.path,
@@ -145,11 +142,12 @@ final class LightboxIndexStore {
             }
             guard let url = asset.sourceURL else { continue }
             let resourceStartedAt = Date()
-            let signature = fileSignature(for: url)
+            // 保留讀取尺寸時的版本，避免把舊尺寸寫到剛替換的新檔案。
+            let signature = asset.fileContentSignature ?? fileSignatureResolver(url)
             let size = signature?.fileSize
             let mtime = signature.map { Date(timeIntervalSince1970: $0.modificationTime) }
             assetResourceSeconds += Date().timeIntervalSince(resourceStartedAt)
-            guard insertItem(
+            guard insertItem(insert,
                 id: "\(source.id):\(url.standardizedFileURL.path)",
                 sourceID: source.id,
                 path: url.path,
@@ -175,7 +173,9 @@ final class LightboxIndexStore {
         return true
     }
 
-    func cachedDimensions(sourceID: String, parentPath: String) -> [String: CachedAssetDimensions] {
+    /// 開啟資料夾時由同一次目錄掃描核對檔案版本，避免先逐檔查一次磁碟。
+    func cachedDimensions(sourceID: String, parentPath: String,
+                          validateDuringScan: Bool = false) -> [String: StoredImageDimensions] {
         let startedAt = Date()
         guard !Task.isCancelled else {
             Self.logger.info("index dimensions skipped cancelled-before-start source=\(sourceID, privacy: .public) parent=\(parentPath, privacy: .public)")
@@ -192,7 +192,7 @@ final class LightboxIndexStore {
           AND width IS NOT NULL
           AND height IS NOT NULL;
         """
-        var dimensions: [String: CachedAssetDimensions] = [:]
+        var dimensions: [String: StoredImageDimensions] = [:]
 
         withStatement(sql) { statement in
             bindText(sourceID, to: statement, at: 1)
@@ -214,11 +214,13 @@ final class LightboxIndexStore {
                 else {
                     continue
                 }
-                guard !Task.isCancelled else { break }
-                let currentSignature = fileSignatureResolver(URL(fileURLWithPath: path))
-                guard !Task.isCancelled else { break }
-                guard currentSignature?.matchesModificationMetadata(indexedSignature) == true else { continue }
-                dimensions[path] = CachedAssetDimensions(width: width, height: height)
+                if !validateDuringScan {
+                    guard !Task.isCancelled else { break }
+                    let current = fileSignatureResolver(URL(fileURLWithPath: path))
+                    guard current?.matchesModificationMetadata(indexedSignature) == true else { continue }
+                }
+                dimensions[path] = StoredImageDimensions(path: path, signature: indexedSignature,
+                                                         width: width, height: height)
             }
         }
 
@@ -314,39 +316,21 @@ final class LightboxIndexStore {
             indexed_at = ?
         WHERE id = ?;
         """
-        var updatedCount = 0
-
-        guard exec("BEGIN IMMEDIATE TRANSACTION;", context: "dimensions begin") else { return }
-        for update in updates {
-            guard !Task.isCancelled else {
-                exec("ROLLBACK;", context: "dimensions rollback")
-                Self.logger.info("index dimensions cancelled source=\(sourceID, privacy: .public) updated=\(updatedCount)/\(updates.count)")
-                return
-            }
-
-            withStatement(sql) { statement in
-                let hasDimensions = update.width != nil && update.height != nil
-                bindDouble(update.width.map(Double.init), to: statement, at: 1)
-                bindDouble(update.height.map(Double.init), to: statement, at: 2)
-                sqlite3_bind_int(statement, 3, hasDimensions ? 1 : 0)
-                sqlite3_bind_int(statement, 4, hasDimensions ? 1 : 0)
-                sqlite3_bind_int(statement, 5, Int32(Self.dimensionCacheVersion))
-                sqlite3_bind_int(statement, 6, update.tags == nil ? 0 : 1)
-                bindText(Self.encodedTags(update.tags ?? []), to: statement, at: 7)
-                sqlite3_bind_double(statement, 8, Date().timeIntervalSince1970)
-                // By the row's key (`replaceVisibleSnapshot`'s "source:path"):
-                // no index covers `path`, so matching on it scanned the
-                // whole source once per image.
-                bindText("\(sourceID):\(update.url.standardizedFileURL.path)", to: statement, at: 9)
-                let result = sqlite3_step(statement)
-                if result == SQLITE_DONE, sqlite3_changes(database) > 0 {
-                    updatedCount += 1
-                } else if result != SQLITE_DONE {
-                    logSQLiteError(context: "update dimensions", code: result)
-                }
-            }
-        }
-        exec("COMMIT;", context: "dimensions commit")
+        guard let updatedCount = writeBatch(updates, sql: sql, context: "update dimensions", bind: { update, statement in
+            let hasDimensions = update.width != nil && update.height != nil
+            bindDouble(update.width.map(Double.init), to: statement, at: 1)
+            bindDouble(update.height.map(Double.init), to: statement, at: 2)
+            sqlite3_bind_int(statement, 3, hasDimensions ? 1 : 0)
+            sqlite3_bind_int(statement, 4, hasDimensions ? 1 : 0)
+            sqlite3_bind_int(statement, 5, Int32(Self.dimensionCacheVersion))
+            sqlite3_bind_int(statement, 6, update.tags == nil ? 0 : 1)
+            bindText(Self.encodedTags(update.tags ?? []), to: statement, at: 7)
+            sqlite3_bind_double(statement, 8, Date().timeIntervalSince1970)
+            // By the row's key (`replaceVisibleSnapshot`'s "source:path"):
+            // no index covers `path`, so matching on it scanned the
+            // whole source once per image.
+            bindText("\(sourceID):\(update.url.standardizedFileURL.path)", to: statement, at: 9)
+        }) else { return }
 
         Self.logger.info("index metadata updated source=\(sourceID, privacy: .public) rows=\(updatedCount)/\(updates.count) seconds=\(Date().timeIntervalSince(startedAt), format: .fixed(precision: 3))")
     }
@@ -386,25 +370,41 @@ final class LightboxIndexStore {
     /// snapshot in `items` holds only folders that were opened, so recursive
     /// results and searches keep theirs here.
     func storeImageDimensions(_ entries: [StoredImageDimensions]) {
-        guard !entries.isEmpty, !Task.isCancelled else { return }
-        guard exec("BEGIN IMMEDIATE TRANSACTION;", context: "image dimensions begin") else { return }
-        for entry in entries {
-            withStatement("""
-            INSERT INTO image_dimensions (path, mtime, file_size, width, height, version)
-            VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(path) DO UPDATE SET mtime = excluded.mtime, file_size = excluded.file_size,
-                width = excluded.width, height = excluded.height, version = excluded.version;
-            """) { statement in
-                bindText(entry.path, to: statement, at: 1)
-                sqlite3_bind_double(statement, 2, entry.signature.modificationTime)
-                sqlite3_bind_int64(statement, 3, entry.signature.fileSize)
-                sqlite3_bind_double(statement, 4, Double(entry.width))
-                sqlite3_bind_double(statement, 5, Double(entry.height))
-                sqlite3_bind_int(statement, 6, Int32(Self.dimensionCacheVersion))
-                _ = stepDone(statement, context: "store image dimensions")
-            }
+        let sql = """
+        INSERT INTO image_dimensions (path, mtime, file_size, width, height, version)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(path) DO UPDATE SET mtime = excluded.mtime, file_size = excluded.file_size,
+            width = excluded.width, height = excluded.height, version = excluded.version;
+        """
+        writeBatch(entries, sql: sql, context: "store image dimensions") { entry, statement in
+            bindText(entry.path, to: statement, at: 1)
+            sqlite3_bind_double(statement, 2, entry.signature.modificationTime)
+            sqlite3_bind_int64(statement, 3, entry.signature.fileSize)
+            sqlite3_bind_double(statement, 4, Double(entry.width))
+            sqlite3_bind_double(statement, 5, Double(entry.height))
+            sqlite3_bind_int(statement, 6, Int32(Self.dimensionCacheVersion))
         }
-        exec("COMMIT;", context: "image dimensions commit")
+    }
+
+    /// 每批只編譯一次 SQL。任何一列失敗或取消時，前面的列也要回滾。
+    @discardableResult
+    private func writeBatch<Row>(_ rows: [Row], sql: String, context: String,
+                                 bind: (Row, OpaquePointer) -> Void) -> Int? {
+        guard !rows.isEmpty, !Task.isCancelled, let statement = prepareStatement(sql) else { return nil }
+        defer { sqlite3_finalize(statement) }
+        guard exec("BEGIN IMMEDIATE TRANSACTION;", context: context) else { return nil }
+        var committed = false
+        defer { if !committed { exec("ROLLBACK;", context: context) } }
+        var count = 0
+        for row in rows {
+            guard !Task.isCancelled else { return nil }
+            bind(row, statement)
+            guard stepDone(statement, context: context) else { return nil }
+            count += Int(sqlite3_changes(database))
+            sqlite3_reset(statement)
+        }
+        committed = !Task.isCancelled && exec("COMMIT;", context: context)
+        return committed ? count : nil
     }
 
     /// Stored sizes for these paths. Callers check each signature against the
@@ -573,7 +573,30 @@ final class LightboxIndexStore {
         } ?? false
     }
 
+    private static let insertItemSQL = """
+    INSERT INTO items (
+        id, source_id, path, relative_path, parent_path, is_directory,
+        mtime, added_at, file_size, width, height, tags, metadata_loaded, dimension_version, indexed_at
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+        path = excluded.path,
+        relative_path = excluded.relative_path,
+        parent_path = excluded.parent_path,
+        is_directory = excluded.is_directory,
+        mtime = excluded.mtime,
+        added_at = excluded.added_at,
+        file_size = excluded.file_size,
+        width = excluded.width,
+        height = excluded.height,
+        tags = excluded.tags,
+        metadata_loaded = excluded.metadata_loaded,
+        dimension_version = excluded.dimension_version,
+        indexed_at = excluded.indexed_at;
+    """
+
     private func insertItem(
+        _ statement: OpaquePointer,
         id: String,
         sourceID: String,
         path: String,
@@ -588,59 +611,40 @@ final class LightboxIndexStore {
         tags: [String],
         metadataLoaded: Bool = false
     ) -> Bool {
-        let sql = """
-        INSERT INTO items (
-            id, source_id, path, relative_path, parent_path, is_directory,
-            mtime, added_at, file_size, width, height, tags, metadata_loaded, dimension_version, indexed_at
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-            path = excluded.path,
-            relative_path = excluded.relative_path,
-            parent_path = excluded.parent_path,
-            is_directory = excluded.is_directory,
-            mtime = excluded.mtime,
-            added_at = excluded.added_at,
-            file_size = excluded.file_size,
-            width = excluded.width,
-            height = excluded.height,
-            tags = excluded.tags,
-            metadata_loaded = excluded.metadata_loaded,
-            dimension_version = excluded.dimension_version,
-            indexed_at = excluded.indexed_at;
-        """
-
-        return withStatement(sql) { statement in
-            bindText(id, to: statement, at: 1)
-            bindText(sourceID, to: statement, at: 2)
-            bindText(path, to: statement, at: 3)
-            bindText(relativePath, to: statement, at: 4)
-            bindText(parentPath, to: statement, at: 5)
-            sqlite3_bind_int(statement, 6, isDirectory ? 1 : 0)
-            bindDate(mtime, to: statement, at: 7)
-            bindDate(addedAt, to: statement, at: 8)
-            bindInt64(fileSize, to: statement, at: 9)
-            bindDouble(width, to: statement, at: 10)
-            bindDouble(height, to: statement, at: 11)
-            bindText(Self.encodedTags(tags), to: statement, at: 12)
-            sqlite3_bind_int(statement, 13, metadataLoaded ? 1 : 0)
-            sqlite3_bind_int(statement, 14, metadataLoaded ? Int32(Self.dimensionCacheVersion) : 0)
-            sqlite3_bind_double(statement, 15, Date().timeIntervalSince1970)
-            return stepDone(statement, context: "insert item")
-        } ?? false
+        sqlite3_reset(statement)
+        bindText(id, to: statement, at: 1)
+        bindText(sourceID, to: statement, at: 2)
+        bindText(path, to: statement, at: 3)
+        bindText(relativePath, to: statement, at: 4)
+        bindText(parentPath, to: statement, at: 5)
+        sqlite3_bind_int(statement, 6, isDirectory ? 1 : 0)
+        bindDate(mtime, to: statement, at: 7)
+        bindDate(addedAt, to: statement, at: 8)
+        bindInt64(fileSize, to: statement, at: 9)
+        bindDouble(width, to: statement, at: 10)
+        bindDouble(height, to: statement, at: 11)
+        bindText(Self.encodedTags(tags), to: statement, at: 12)
+        sqlite3_bind_int(statement, 13, metadataLoaded ? 1 : 0)
+        sqlite3_bind_int(statement, 14, metadataLoaded ? Int32(Self.dimensionCacheVersion) : 0)
+        sqlite3_bind_double(statement, 15, Date().timeIntervalSince1970)
+        return stepDone(statement, context: "insert item")
     }
 
-    /// Runs `body` with a prepared statement; nil when it could not be
-    /// prepared.
-    @discardableResult
-    private func withStatement<Result>(_ sql: String, body: (OpaquePointer?) -> Result) -> Result? {
+    private func prepareStatement(_ sql: String) -> OpaquePointer? {
         guard let database else { return nil }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK else {
             logSQLiteError(context: "prepare statement", code: sqlite3_errcode(database))
             return nil
         }
+        return statement
+    }
 
+    /// Runs `body` with a prepared statement; nil when it could not be
+    /// prepared.
+    @discardableResult
+    private func withStatement<Result>(_ sql: String, body: (OpaquePointer?) -> Result) -> Result? {
+        guard let statement = prepareStatement(sql) else { return nil }
         defer {
             sqlite3_finalize(statement)
         }
@@ -759,10 +763,6 @@ final class LightboxIndexStore {
 
     private func modificationTime(for url: URL) -> Date? {
         try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-    }
-
-    private func fileSignature(for url: URL) -> FileContentSignature? {
-        fileSignatureResolver(url)
     }
 
     private func columnText(_ statement: OpaquePointer?, at index: Int32) -> String? {

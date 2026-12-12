@@ -6,6 +6,7 @@ struct FileRenameItem: Equatable, Sendable {
     var url: URL
     var newName: String
 
+    var changesName: Bool { newName != url.lastPathComponent }
     var target: URL { url.deletingLastPathComponent().appendingPathComponent(newName) }
 }
 
@@ -61,19 +62,25 @@ enum FileRenamer {
     // MARK: Names
 
     static func names(for names: [String], rule: BatchRenameRule) -> [String] {
-        let lastNumber: Int
-        if case .format(_, let start) = rule { lastNumber = start + max(0, names.count - 1) } else { lastNumber = 0 }
-        let width = String(lastNumber).count
+        switch rule {
+        case .replace("", _), .add("", _): return names
+        default: break
+        }
+        let width: Int
+        if case .format(_, let start) = rule {
+            // 起始值可達 Int.max，預覽下一張時仍須能表示完整編號。
+            width = String(Int128(start) + Int128(max(0, names.count - 1))).count
+        } else { width = 0 }
         return names.enumerated().map { index, name in
             let (base, ext) = split(name)
             let newBase: String
             switch rule {
             case .replace(let find, let replacement):
-                newBase = find.isEmpty ? base : base.replacingOccurrences(of: find, with: replacement)
+                newBase = base.replacingOccurrences(of: find, with: replacement)
             case .add(let text, let atEnd):
                 newBase = atEnd ? base + text : text + base
             case .format(let prefix, let start):
-                let number = String(start + index)
+                let number = String(Int128(start) + Int128(index))
                 let padded = String(repeating: "0", count: max(0, width - number.count)) + number
                 newBase = prefix.isEmpty ? padded : "\(prefix) \(padded)"
             }
@@ -103,7 +110,7 @@ enum FileRenamer {
 
     static func issue(inName name: String) -> FileRenameIssue? {
         if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .empty }
-        if name.contains("/") || name.contains(":") { return .invalidCharacter }
+        if name.utf8.contains(0) || name.contains("/") || name.contains(":") { return .invalidCharacter }
         if name.hasPrefix(".") { return .leadingDot }
         if name.utf8.count > Int(NAME_MAX) { return .tooLong }
         return nil
@@ -121,9 +128,9 @@ enum FileRenamer {
     /// thread.
     static func perform(_ items: [FileRenameItem], includingSidecars: Bool = true) -> Result<[FileRenameMove], FileRenameIssue> {
         if let issue = issue(in: items) { return .failure(issue) }
-        let items = includingSidecars ? RawSidecar.addingSidecars(to: items) : items
-        if let issue = issue(in: items) { return .failure(issue) }
-        let moves = items.filter { $0.newName != $0.url.lastPathComponent }
+        let expanded = includingSidecars ? RawSidecar.addingSidecars(to: items) : items
+        if expanded.count != items.count, let issue = issue(in: expanded) { return .failure(issue) }
+        let moves = expanded.filter(\.changesName)
             .map { FileRenameMove(from: $0.url.standardizedFileURL, to: $0.target.standardizedFileURL) }
         guard !moves.isEmpty else { return .success([]) }
 

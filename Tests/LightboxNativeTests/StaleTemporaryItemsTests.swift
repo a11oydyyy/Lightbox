@@ -176,3 +176,13 @@ private final class Trashed: @unchecked Sendable {
     #expect(snapshot.temporaryNames == [name])
     #expect(snapshot.entryCount == 0)
 }
+
+@Test func staleSweepIgnoresUnrelatedHiddenFiles() throws {
+    let folder = try makeFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let names = [".lightbox-transfer-notes", ".lightbox-export-\(UUID()).jpg", ".lightbox-rename-draft"]
+    for name in names { try Data([1]).write(to: folder.appendingPathComponent(name)) }
+    let result = StaleTemporaryItems.process(names: names, in: folder,
+        now: .now.addingTimeInterval(StaleTemporaryItems.safetyWindow + 60), trash: { $0 })
+    #expect(result == StaleTemporaryItems.Outcome())
+}

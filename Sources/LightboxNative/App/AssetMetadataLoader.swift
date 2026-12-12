@@ -135,8 +135,9 @@ final class AssetMetadataLoader {
                 guard !updates.isEmpty else { return }
                 store.updateCachedMetadata(
                     sourceID: request.sourceID,
-                    updates: updates.map {
-                        IndexedAssetMetadata(url: $0.url, width: $0.width, height: $0.height, tags: $0.tags)
+                    updates: updates.compactMap {
+                        guard $0.width != nil || $0.tags != nil else { return nil }
+                        return IndexedAssetMetadata(url: $0.url, width: $0.width, height: $0.height, tags: $0.tags)
                     }
                 )
             }
@@ -174,8 +175,12 @@ final class AssetMetadataLoader {
                         cachedCount += 1
                         return CGSize(width: known.width, height: known.height)
                     }
+                    let listed = target.signature ?? FileContentSignature(url: target.url)
                     guard let size = dimensionProbe(target.url) else { return nil }
-                    if let signature = FileContentSignature(url: target.url) {
+                    if let listed {
+                        // 讀取途中被覆寫時，不能把舊尺寸登記到新版本。
+                        guard let signature = FileContentSignature(url: target.url),
+                              listed.matchesStoredMetadata(signature) else { return nil }
                         probed.append(StoredImageDimensions(path: path, signature: signature,
                                                             width: size.width, height: size.height))
                     }
@@ -203,33 +208,64 @@ final class AssetMetadataLoader {
                 if cancelled() { persist(batch); return }
 
                 // Even with nothing new, so progress moves.
-                if dueToPublish() {
+                if processedCount == total || dueToPublish() {
                     lastPublishAt = Date()
                     let updates = batch
                     batch.removeAll(keepingCapacity: true)
                     persist(updates)
                     let processed = processedCount
-                    await MainActor.run { self?.onBatch(updates, processed, request) }
+                    await MainActor.run {
+                        guard !Task.isCancelled else { return }
+                        self?.onBatch(updates, processed, request)
+                    }
                     if cancelled() { return }
                 }
-                if processedCount % AssetMetadataLoader.batchSize == 0 {
+                if processedCount < total, processedCount % AssetMetadataLoader.batchSize == 0 {
                     try? await Task.sleep(for: .milliseconds(request.pacing == .folder ? 6 : 4))
                 }
             }
 
-            if !batch.isEmpty || processedCount > 0 {
-                persist(batch)
-                let updates = batch
-                let processed = processedCount
-                await MainActor.run { self?.onBatch(updates, processed, request) }
-                if cancelled() { return }
-            }
             let elapsed = Date().timeIntervalSince(startedAt)
             AssetMetadataLoader.logger.info("refresh[\(refreshID)] metadata read total=\(total) fromIndex=\(cachedCount) seconds=\(elapsed, format: .fixed(precision: 2))")
             await MainActor.run {
+                guard !Task.isCancelled else { return }
                 self?.task = nil
                 self?.onFinish(request, elapsed)
             }
         }
+    }
+}
+
+/// 資料夾、搜尋和預覽共用同一套更新規則。未改變時不複製陣列或通知畫面。
+struct AssetMetadataBatch {
+    private let byID: [LightboxAsset.ID: AssetMetadataUpdate]
+
+    init(_ updates: [AssetMetadataUpdate]) {
+        byID = Dictionary(updates.lazy.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+    }
+
+    func updated(_ asset: LightboxAsset) -> LightboxAsset? {
+        guard let update = byID[asset.id] else { return nil }
+        var next = asset
+        if let width = update.width, let height = update.height {
+            next.width = width
+            next.height = height
+            next.metadataLoaded = true
+        }
+        if let tags = update.tags { next.tags = tags }
+        if let edited = update.hasCameraRawSettings { next.hasCameraRawSettings = edited }
+        return next == asset ? nil : next
+    }
+
+    func updated(_ assets: [LightboxAsset]) -> [LightboxAsset]? {
+        guard !byID.isEmpty else { return nil }
+        var next = assets
+        var changed = false
+        for index in assets.indices {
+            guard let asset = updated(assets[index]) else { continue }
+            next[index] = asset
+            changed = true
+        }
+        return changed ? next : nil
     }
 }

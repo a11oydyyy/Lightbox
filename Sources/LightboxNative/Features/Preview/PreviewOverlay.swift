@@ -577,7 +577,7 @@ final class PreviewKeyboardView: NSView {
     }
 
     /// After the responder change settles, and outside SwiftUI's view update.
-    private func reportKeysActive() {
+    nonisolated private func reportKeysActive() {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             let window = self.window

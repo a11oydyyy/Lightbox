@@ -128,7 +128,7 @@ func performanceBaseline() async throws {
     let source = LibrarySource.favorites(rootURL: flat)
 
     // Folder scans, as a refresh reads them.
-    try bench.measure("scan.flat", "loadFolderSnapshot, \(flatCount) JPEGs, no cached sizes") {
+    bench.measure("scan.flat", "loadFolderSnapshot, \(flatCount) JPEGs, no cached sizes") {
         let snapshot = LocalImageSource.loadFolderSnapshot(in: flat, sourceID: source.id, rootURL: flat)
         #expect(snapshot.assets.count == flatCount)
     }

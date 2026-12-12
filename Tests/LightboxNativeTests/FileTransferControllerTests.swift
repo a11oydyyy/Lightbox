@@ -48,3 +48,22 @@ private func request(_ names: [String]) -> FileTransferRequest {
     #expect(reported.first??.phase == .active)
     #expect(reported.last! == nil)
 }
+
+@Test @MainActor func cancelledTransferCountsOnlyPrimaryFiles() async {
+    let batch = request(["a.CR3", "a.xmp", "./a.CR3", "b.jpg", "c.jpg"])
+    #expect(batch.sourceURLs.map(\.lastPathComponent) == ["a.CR3", "b.jpg", "c.jpg"])
+    let controller = FileTransferController { request, _ in
+        let raw = request.sourceURLs[0]
+        let sidecar = raw.deletingPathExtension().appendingPathExtension("xmp")
+        return FileTransferResult(requestID: request.id, operation: .copy,
+            successes: [.init(sourceURL: raw, destinationURL: raw)],
+            failures: [.init(sourceURL: sidecar, message: "Unavailable"),
+                       .init(sourceURL: request.sourceURLs[1], message: "Unavailable")],
+            wasCancelled: true)
+    }
+    controller.enqueue(batch)
+    #expect(controller.progress?.totalCount == 3)
+    #expect(await waitFor { controller.progress?.phase == .failed })
+    #expect(controller.progress?.completedCount == 2)
+    #expect(controller.progress?.failedCount == 2)
+}

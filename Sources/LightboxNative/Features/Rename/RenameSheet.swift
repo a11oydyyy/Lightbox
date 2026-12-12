@@ -45,26 +45,19 @@ struct RenameSheet: View {
         return zip(urls, names).map { FileRenameItem(url: $0, newName: $1) }
     }
 
-    private var changes: Bool { items.contains { $0.newName != $0.url.lastPathComponent } }
-    private var issue: FileRenameIssue? { diskIssue ?? (changes ? FileRenamer.issue(in: items) : nil) }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: RenameSheetMetrics.sectionSpacing) {
-            Text(text.title(count: request.assets.count, name: request.assets.first?.originalName ?? ""))
-                .font(.system(size: 13, weight: .semibold))
-                .lineLimit(1)
-                .truncationMode(.middle)
-
-            if isBatch { batchFields } else { singleField }
-
-            footer
+        let items = items
+        let changes = items.contains(where: \.changesName)
+        let issue = diskIssue ?? (changes ? FileRenamer.issue(in: items) : nil)
+        RenameForm(text: text, title: text.title(count: request.assets.count, name: request.assets.first?.originalName ?? ""),
+                   issue: issue, action: text.renameButton, disabled: !changes || isRenaming,
+                   cancel: { appState.renameRequest = nil }, submit: submit) {
+            if isBatch { batchFields(items) } else { singleField(issue: issue) }
         }
-        .padding(RenameSheetMetrics.padding)
-        .frame(width: RenameSheetMetrics.width)
         .onChange(of: items) { diskIssue = nil }
     }
 
-    private var singleField: some View {
+    private func singleField(issue: FileRenameIssue?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             RenameNameField(text: $name, onSubmit: submit)
                 .frame(height: 22)
@@ -72,12 +65,15 @@ struct RenameSheet: View {
             let old = FileRenamer.split(request.assets.first?.originalName ?? "").ext
             let new = FileRenamer.split(name).ext
             if issue == nil, old.lowercased() != new.lowercased() {
-                note(text.extensionChange(from: old, to: new), isError: false)
+                Text(text.extensionChange(from: old, to: new))
+                    .font(.system(size: 11))
+                    .foregroundStyle(LightboxColorTokens.mutedText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
-    private var batchFields: some View {
+    private func batchFields(_ items: [FileRenameItem]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Picker("", selection: $mode) {
                 Text(text.replaceMode).tag(Mode.replace)
@@ -112,7 +108,7 @@ struct RenameSheet: View {
             }
             .textFieldStyle(.roundedBorder)
 
-            preview
+            preview(items)
         }
     }
 
@@ -127,7 +123,7 @@ struct RenameSheet: View {
     }
 
     /// The first few results, old name over new.
-    private var preview: some View {
+    private func preview(_ items: [FileRenameItem]) -> some View {
         let shown = items.prefix(RenameSheetMetrics.previewCount)
         return VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(shown.enumerated()), id: \.offset) { _, item in
@@ -156,30 +152,9 @@ struct RenameSheet: View {
                     in: RoundedRectangle(cornerRadius: RadiusTokens.control, style: .continuous))
     }
 
-    private var footer: some View {
-        HStack(spacing: 10) {
-            if let issue {
-                note(text.message(for: issue), isError: true)
-            }
-            Spacer(minLength: 0)
-            Button(text.cancelButton) { appState.renameRequest = nil }
-                .keyboardShortcut(.cancelAction)
-            Button(text.renameButton, action: submit)
-                .keyboardShortcut(.defaultAction)
-                .disabled(!changes || issue != nil || isRenaming)
-        }
-        .controlSize(.regular)
-    }
-
-    private func note(_ message: String, isError: Bool) -> some View {
-        Text(message)
-            .font(.system(size: 11))
-            .foregroundStyle(isError ? Color(nsColor: .systemRed) : LightboxColorTokens.mutedText)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
     private func submit() {
-        guard changes, issue == nil, !isRenaming else { return }
+        let items = items
+        guard !isRenaming, diskIssue == nil, items.contains(where: \.changesName) else { return }
         isRenaming = true
         appState.rename(items) { issue in
             isRenaming = false
@@ -209,35 +184,17 @@ struct RenameFolderSheet: View {
 
     private var text: RenameText { appState.renameText }
     private var item: FileRenameItem { FileRenameItem(url: request.folder.url, newName: name) }
-    private var changes: Bool { name != request.folder.url.lastPathComponent }
+    private var changes: Bool { item.changesName }
     private var issue: FileRenameIssue? { diskIssue ?? (changes ? FileRenamer.issue(in: [item]) : nil) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: RenameSheetMetrics.sectionSpacing) {
-            Text(text.title(count: 1, name: request.folder.url.lastPathComponent))
-                .font(.system(size: 13, weight: .semibold))
-                .lineLimit(1)
-                .truncationMode(.middle)
+        RenameForm(text: text, title: text.title(count: 1, name: request.folder.url.lastPathComponent),
+                   issue: issue, action: text.renameButton, disabled: !changes || isRenaming,
+                   cancel: { appState.folderRenameRequest = nil }, submit: submit) {
             RenameNameField(text: $name, selectsWholeName: true, onSubmit: submit)
                 .frame(height: 22)
                 .accessibilityLabel(text.newName)
-            HStack(spacing: 10) {
-                if let issue {
-                    Text(text.message(for: issue))
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color(nsColor: .systemRed))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-                Button(text.cancelButton) { appState.folderRenameRequest = nil }
-                    .keyboardShortcut(.cancelAction)
-                Button(text.renameButton, action: submit)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!changes || issue != nil || isRenaming)
-            }
         }
-        .padding(RenameSheetMetrics.padding)
-        .frame(width: RenameSheetMetrics.width)
         .onChange(of: name) { diskIssue = nil }
     }
 
@@ -274,31 +231,13 @@ struct NewFolderSheet: View {
     private var issue: FileRenameIssue? { diskIssue ?? FileRenamer.issue(inName: name) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: RenameSheetMetrics.sectionSpacing) {
-            Text(text.newFolderTitle(in: request.parent.lastPathComponent))
-                .font(.system(size: 13, weight: .semibold))
-                .lineLimit(1)
-                .truncationMode(.middle)
+        RenameForm(text: text, title: text.newFolderTitle(in: request.parent.lastPathComponent),
+                   issue: issue, action: text.createButton, disabled: isCreating,
+                   cancel: { appState.newFolderRequest = nil }, submit: submit) {
             RenameNameField(text: $name, selectsWholeName: true, onSubmit: submit)
                 .frame(height: 22)
                 .accessibilityLabel(text.newName)
-            HStack(spacing: 10) {
-                if let issue {
-                    Text(text.message(for: issue))
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color(nsColor: .systemRed))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-                Button(text.cancelButton) { appState.newFolderRequest = nil }
-                    .keyboardShortcut(.cancelAction)
-                Button(text.createButton, action: submit)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(issue != nil || isCreating)
-            }
         }
-        .padding(RenameSheetMetrics.padding)
-        .frame(width: RenameSheetMetrics.width)
         .onChange(of: name) { diskIssue = nil }
     }
 
@@ -313,6 +252,44 @@ struct NewFolderSheet: View {
                 appState.newFolderRequest = nil
             }
         }
+    }
+}
+
+private struct RenameForm<Fields: View>: View {
+    let text: RenameText
+    let title: String
+    let issue: FileRenameIssue?
+    let action: String
+    let disabled: Bool
+    let cancel: () -> Void
+    let submit: () -> Void
+    @ViewBuilder let fields: () -> Fields
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: RenameSheetMetrics.sectionSpacing) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            fields()
+            HStack(spacing: 10) {
+                if let issue {
+                    Text(text.message(for: issue))
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(nsColor: .systemRed))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Button(text.cancelButton, action: cancel)
+                    .keyboardShortcut(.cancelAction)
+                Button(action, action: submit)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(disabled || issue != nil)
+            }
+            .controlSize(.regular)
+        }
+        .padding(RenameSheetMetrics.padding)
+        .frame(width: RenameSheetMetrics.width)
     }
 }
 

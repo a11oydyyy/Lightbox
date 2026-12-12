@@ -38,25 +38,9 @@ extension AppState {
             return false
         }
 
-        var seenPaths = Set<String>()
-        let urls = sourceURLs.compactMap { url -> URL? in
-            let standardized = url.standardizedFileURL
-            guard standardized.isFileURL,
-                  seenPaths.insert(standardized.path).inserted
-            else {
-                return nil
-            }
-            return standardized
-        }
-        guard !urls.isEmpty else { return false }
-
-        fileTransfers.enqueue(
-            FileTransferRequest(
-                sourceURLs: urls,
-                destinationFolderURL: tab.folderURL,
-                operation: operation
-            )
-        )
+        let request = FileTransferRequest(sourceURLs: sourceURLs, destinationFolderURL: tab.folderURL, operation: operation)
+        guard !request.sourceURLs.isEmpty else { return false }
+        fileTransfers.enqueue(request)
         return true
     }
 
@@ -105,20 +89,14 @@ extension AppState {
                 $0.sourceURL.standardizedFileURL.path != $0.destinationURL.standardizedFileURL.path
             }
             : []
-        let movedSourcePaths = result.operation == .move
-            ? Set(effectiveMoves.map { $0.sourceURL.standardizedFileURL.path })
-            : []
-        let affectedFolderPaths = Set(
-            result.successes.flatMap { success in
-                var paths = [success.destinationURL.deletingLastPathComponent().standardizedFileURL.path]
-                if result.operation == .move {
-                    paths.append(success.sourceURL.deletingLastPathComponent().standardizedFileURL.path)
-                }
-                return paths
-            } + committedFailureDestinations.map {
-                $0.deletingLastPathComponent().standardizedFileURL.path
-            }
-        )
+        let movedSourcePaths = Set(effectiveMoves.map { $0.sourceURL.standardizedFileURL.path })
+        let currentPath = currentFolderURL.standardizedFileURL.path
+        func isInCurrentFolder(_ url: URL) -> Bool {
+            url.deletingLastPathComponent().standardizedFileURL.path == currentPath
+        }
+        let needsRefresh = result.successes.contains { isInCurrentFolder($0.destinationURL) }
+            || effectiveMoves.contains { isInCurrentFolder($0.sourceURL) }
+            || committedFailureDestinations.contains(where: isInCurrentFolder)
 
         if !movedSourcePaths.isEmpty {
             // Moves are not undoable yet; earlier steps (a rename, a move to
@@ -153,7 +131,7 @@ extension AppState {
 
         ImageCache.shared.removeThumbnailMemoryObjects(reason: "file-transfer")
         captureActiveTabState()
-        if affectedFolderPaths.contains(currentFolderURL.standardizedFileURL.path) {
+        if needsRefresh {
             scheduleLibraryRefresh()
         }
     }

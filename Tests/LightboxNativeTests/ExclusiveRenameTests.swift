@@ -203,3 +203,24 @@ func folderRenameAndMoveWorkOnExFAT() throws {
     #expect(try Data(contentsOf: into.appendingPathComponent("Trip 2024/a.ARW")) == Data([5]))
     #expect(!fileManager.fileExists(atPath: renamed.path))
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["LIGHTBOX_EXFAT_TEST"] != nil))
+func crossVolumeMoveKeepsAnEditedOriginal() throws {
+    let volume = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["LIGHTBOX_EXFAT_TEST"]))
+    let destination = try makeFolder(in: volume)
+    defer { try? FileManager.default.removeItem(at: destination) }
+    let source = try makeFolder()
+    defer { try? FileManager.default.removeItem(at: source) }
+    let file = source.appendingPathComponent("changed.jpg")
+    try Data([1]).write(to: file)
+    let result = FileTransferService.perform(
+        .init(sourceURLs: [source], destinationFolderURL: destination, operation: .move),
+        progress: { _ in }, flush: { _ in
+            do { try Data([2, 3]).write(to: file) } catch { return EIO }
+            return nil
+        })
+    #expect(result.successes.isEmpty)
+    #expect(try Data(contentsOf: file) == Data([2, 3]))
+    let copy = try #require(result.failures.first?.committedDestinationURL)
+    #expect(try Data(contentsOf: copy.appendingPathComponent("changed.jpg")) == Data([1]))
+}

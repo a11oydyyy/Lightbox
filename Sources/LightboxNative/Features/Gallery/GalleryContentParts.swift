@@ -187,7 +187,7 @@ struct FolderRowView: View, Equatable {
     var showsRelativePath = false
     var open: (LibraryFolderEntry) -> Void
     var openInNewTab: (LibraryFolderEntry) -> Void
-    var rename: ((LibraryFolderEntry) -> Void)?
+    var rename: (LibraryFolderEntry) -> Void
     var reveal: (LibraryFolderEntry) -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
@@ -195,7 +195,6 @@ struct FolderRowView: View, Equatable {
             && lhs.columnGuide == rhs.columnGuide
             && lhs.showInFinderTitle == rhs.showInFinderTitle
             && lhs.openInNewTabTitle == rhs.openInNewTabTitle && lhs.renameTitle == rhs.renameTitle
-            && (lhs.rename == nil) == (rhs.rename == nil)
             && lhs.expandedTitle == rhs.expandedTitle && lhs.collapsedTitle == rhs.collapsedTitle
             && lhs.selectedFolderID == rhs.selectedFolderID && lhs.showsRelativePath == rhs.showsRelativePath
     }
