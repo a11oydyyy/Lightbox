@@ -134,7 +134,7 @@ struct WindowConfigurator: NSViewRepresentable {
             window.toolbar = toolbar
             let host = NativeNavigationBar(appState: appState)
             let width = max(300, window.frame.width - 152)
-            host.frame = NSRect(x: 0, y: 0, width: width, height: 52)
+            host.frame = NSRect(x: 0, y: 0, width: width, height: LightboxControlMetrics.headerHeight)
             let accessory = NSTitlebarAccessoryViewController()
             accessory.layoutAttribute = .right
             accessory.view = host
@@ -154,7 +154,7 @@ struct WindowConfigurator: NSViewRepresentable {
         @objc private func resizeHeader() {
             guard let window = configuredWindow, let host = headerHost else { return }
             let width = max(300, window.frame.width - 152)
-            host.setFrameSize(NSSize(width: width, height: 52))
+            host.setFrameSize(NSSize(width: width, height: LightboxControlMetrics.headerHeight))
             host.needsLayout = true
         }
     }

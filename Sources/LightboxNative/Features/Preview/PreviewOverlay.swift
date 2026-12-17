@@ -784,7 +784,7 @@ struct PreviewImageViewportClip: Shape {
     var progress: CGFloat = 1
 
     func path(in rect: CGRect) -> Path {
-        let top = min(52 * progress, rect.height)
+        let top = min(LightboxControlMetrics.headerHeight * progress, rect.height)
         return Path(CGRect(x: rect.minX, y: rect.minY + top,
                            width: rect.width, height: max(0, rect.height - top)))
     }

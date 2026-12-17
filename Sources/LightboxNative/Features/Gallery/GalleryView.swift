@@ -73,7 +73,7 @@ private struct GalleryContentView: View {
     }
     /// First row of images (or the search hint) when no folder section sits
     /// above it: the 52pt header plus the same gutter as the sides.
-    private var imagesTopInset: CGFloat { 52 + horizontalPadding }
+    private var imagesTopInset: CGFloat { LightboxControlMetrics.headerHeight + horizontalPadding }
 
     // Changes only on real navigation (source / folder / filter), not when the
     // asset array mutates during metadata streaming — so the scroll view resets
@@ -333,7 +333,7 @@ private struct GalleryContentView: View {
                         // card in view underneath, so closing lands on it.
                         guard !appState.isComparing, let id = appState.galleryKeyboardFocusID else { return }
                         if let frame = appState.previewSpaceFrame(for: id),
-                           frame.minY >= 52, frame.maxY <= viewport.size.height - 55 { return }
+                           frame.minY >= LightboxControlMetrics.headerHeight, frame.maxY <= viewport.size.height - 55 { return }
                         requestScroll(to: id, anchor: .center, using: scrollProxy)
                     }
                     .onChange(of: appState.isRefreshingGallery) { _, refreshing in

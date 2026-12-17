@@ -84,7 +84,7 @@ struct GalleryListView: View {
         }
         // Below the 52pt header; the same gutters as the gallery, the
         // sidebar's resize strip counting toward the leading one.
-        .padding(.top, 52)
+        .padding(.top, LightboxControlMetrics.headerHeight)
         .padding(.leading, appState.sidebarCollapsed
                  ? GalleryThumbnailSizing.horizontalPadding
                  : GalleryThumbnailSizing.horizontalPadding - SidebarMetrics.resizeHandleWidth)

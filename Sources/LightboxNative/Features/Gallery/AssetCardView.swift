@@ -222,6 +222,7 @@ struct AssetCardView: View, Equatable {
                     menuTitles: menuTitles,
                     showsPressFeedback: showsPressFeedback,
                     dragSourceURLs: dragSourceURLs,
+                    windowTopInset: LightboxControlMetrics.headerHeight,
                     onPressChanged: { isPressed in
                         self.isPressed = isPressed
                     },

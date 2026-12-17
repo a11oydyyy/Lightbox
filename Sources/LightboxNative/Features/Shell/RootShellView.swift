@@ -91,11 +91,10 @@ struct RootShellView: View {
             }
             .saturation(appState.isComparing ? 0.82 : 1)
 
-            // Native titlebar controls remain above this opaque, non-interactive
-            // surface so scrolling images cannot bleed through the header.
+            // 只負責繪製。標題列的拖曳區在預覽上方，避免縮回途中點到照片。
             VStack(spacing: 0) {
                 LightboxColorTokens.canvas
-                    .frame(height: 52)
+                    .frame(height: LightboxControlMetrics.headerHeight)
                     .overlay(alignment: .bottom) {
                         Rectangle()
                             .fill(LightboxColorTokens.border.opacity(0.55))
@@ -141,6 +140,15 @@ struct RootShellView: View {
                 .zIndex(5)
             }
             .coordinateSpace(name: "PreviewSpace")
+            .overlay(alignment: .top) {
+                // AppKit 的標題列未必覆蓋整個可見標頭。原生按鈕和路徑仍優先接收事件。
+                WindowHeaderDragArea()
+                    .frame(maxWidth: .infinity)
+                    .frame(height: LightboxControlMetrics.headerHeight)
+                    .padding(.leading, chromeLeadingInset)
+                    .allowsHitTesting(overlayChromeVisible)
+                    .accessibilityHidden(true)
+            }
         }
         .ignoresSafeArea(.container, edges: .top)
         .animation(

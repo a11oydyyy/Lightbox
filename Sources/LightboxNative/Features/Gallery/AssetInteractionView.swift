@@ -22,6 +22,7 @@ struct AssetInteractionLayer: NSViewRepresentable {
     var menuTitles: AssetContextMenuTitles
     var showsPressFeedback: Bool
     var dragSourceURLs: () -> [URL]
+    var windowTopInset: CGFloat = 0
     var triggersClickOnMouseDown = false
     var onPressChanged: (Bool) -> Void
     var onClick: (LightboxClickContext) -> Void
@@ -53,6 +54,7 @@ struct AssetInteractionLayer: NSViewRepresentable {
         nsView.menuTitles = menuTitles
         nsView.showsPressFeedback = showsPressFeedback
         nsView.dragSourceURLs = dragSourceURLs
+        nsView.windowTopInset = windowTopInset
         nsView.triggersClickOnMouseDown = triggersClickOnMouseDown
         nsView.onPressChanged = onPressChanged
         nsView.onClick = onClick
@@ -252,6 +254,7 @@ final class AssetInteractionView: NSView, NSDraggingSource {
     var menuTitles = AssetContextMenuTitles.english
     var showsPressFeedback = true
     var dragSourceURLs: () -> [URL] = { [] }
+    var windowTopInset: CGFloat = 0
     var triggersClickOnMouseDown = false
     var onPressChanged: (Bool) -> Void = { _ in }
     var onClick: (LightboxClickContext) -> Void = { _ in }
@@ -285,12 +288,19 @@ final class AssetInteractionView: NSView, NSDraggingSource {
         return nil
     }
 
+    // AppKit 連點時可能沿用上次的接收者，追蹤放開事件時也不會重新 hit-test。
+    private func isBelowTopInset(_ event: NSEvent) -> Bool {
+        guard windowTopInset > 0, let content = window?.contentView else { return true }
+        return content.bounds.height - event.locationInWindow.y >= windowTopInset
+    }
+
     override func rightMouseDown(with event: NSEvent) {
+        guard isBelowTopInset(event) else { return }
         showMenu(with: event)
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard isInteractionEnabled else { return }
+        guard isInteractionEnabled, isBelowTopInset(event) else { return }
         if event.modifierFlags.contains(.control) {
             showMenu(with: event)
             return
@@ -355,7 +365,8 @@ final class AssetInteractionView: NSView, NSDraggingSource {
                     return
                 }
             case .leftMouseUp:
-                guard bounds.contains(convert(nextEvent.locationInWindow, from: nil)) else {
+                guard isBelowTopInset(nextEvent),
+                      bounds.contains(convert(nextEvent.locationInWindow, from: nil)) else {
                     onPressChanged(false)
                     return
                 }

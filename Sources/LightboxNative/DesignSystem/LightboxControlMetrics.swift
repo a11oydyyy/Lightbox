@@ -2,6 +2,7 @@ import Foundation
 
 /// Shared by SwiftUI controls and the native titlebar.
 enum LightboxControlMetrics {
+    static let headerHeight: CGFloat = 52
     static let iconButtonSize: CGFloat = 32
     /// The sidebar toggle in the native toolbar, inside the sidebar's top band.
     static let toolbarButtonSize: CGFloat = 28

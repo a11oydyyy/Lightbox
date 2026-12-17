@@ -141,6 +141,20 @@ private func findTable(_ view: NSView) -> FileListTableView? {
     private var down: NSEvent?
     private var up: NSEvent?
     override var currentEvent: NSEvent? { down ?? super.currentEvent }
+    var dragRequests = 0
+    override func performDrag(with event: NSEvent) { dragRequests += 1 }
+
+    func mouseEvent(_ type: NSEvent.EventType, at point: NSPoint, count: Int = 1) throws -> NSEvent {
+        try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber,
+            context: nil, eventNumber: count, clickCount: count, pressure: 1))
+    }
+
+    func target(at point: NSPoint, in view: NSView) throws -> NSView? {
+        down = try mouseEvent(.leftMouseDown, at: point)
+        defer { down = nil }
+        return view.hitTest(point)
+    }
 
     override func nextEvent(matching mask: NSEvent.EventTypeMask, until expiration: Date?,
                             inMode mode: RunLoop.Mode, dequeue deqFlag: Bool) -> NSEvent? {
@@ -151,19 +165,102 @@ private func findTable(_ view: NSView) -> FileListTableView? {
         return super.nextEvent(matching: mask, until: expiration, inMode: mode, dequeue: deqFlag)
     }
 
-    func click(at point: NSPoint, count: Int) throws {
-        func event(_ type: NSEvent.EventType) throws -> NSEvent {
-            try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber,
-                context: nil, eventNumber: count, clickCount: count, pressure: 1))
-        }
-        let press = try event(.leftMouseDown)
-        up = try event(.leftMouseUp)
+    func click(at point: NSPoint, count: Int, releaseAt: NSPoint? = nil) throws {
+        let press = try mouseEvent(.leftMouseDown, at: point, count: count)
+        up = try mouseEvent(.leftMouseUp, at: releaseAt ?? point, count: count)
         down = press
         NSApp.sendEvent(press)
         down = nil
         if let up { self.up = nil; NSApp.sendEvent(up) }
     }
+}
+
+@Test(arguments: [true, false]) @MainActor func browsingHeaderDoesNotOpenCoveredPhoto(sidebarCollapsed: Bool) async throws {
+    let (state, root) = try await browsingState()
+    defer { try? FileManager.default.removeItem(at: root) }
+    state.sidebarCollapsed = sidebarCollapsed
+    let host = NSHostingView(rootView: RootShellView().environmentObject(state))
+    let window = BrowsingClickWindow(contentRect: CGRect(x: 0, y: 0, width: 1080, height: 732),
+        styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.alphaValue = 0
+    window.ignoresMouseEvents = true
+    window.contentView = host
+    window.orderBack(nil)
+    defer { state.closePreview(); window.close() }
+    func card(_ v: NSView) -> AssetInteractionView? {
+        if let c = v as? AssetInteractionView, c.debugSurface == "gallery-card" { return c }
+        return v.subviews.lazy.compactMap(card).first
+    }
+    await waitWhile {
+        host.layoutSubtreeIfNeeded()
+        return card(host)?.enclosingScrollView == nil
+    }
+    let scroll = try #require(card(host)?.enclosingScrollView)
+    scroll.contentView.scroll(to: NSPoint(x: 0, y: 104))
+    scroll.reflectScrolledClipView(scroll.contentView)
+    await waitWhile {
+        host.layoutSubtreeIfNeeded()
+        return !state.previewSpaceAssetFrames.values.contains { $0.minY < 0 && $0.maxY > 70 }
+    }
+    let pair = try #require(state.previewSpaceAssetFrames.first {
+        $0.value.minY < 0 && $0.value.maxY > 70 && $0.value.midX > 210 && $0.value.midX < 530
+    })
+    func point(_ y: CGFloat) -> NSPoint { NSPoint(x: pair.value.midX, y: host.bounds.height - y) }
+    // 模擬原生工具列還未鋪滿整個標頭。縮圖仍在下方，邊界之上的事件屬於視窗。
+    let edge = LightboxControlMetrics.headerHeight
+    for y in [CGFloat(5), 28, edge - 1] {
+        let target = try window.target(at: point(y), in: host)
+        #expect(target is TitlebarInteractionView)
+    }
+    let dragArea = try #require(window.target(at: point(edge - 1), in: host) as? TitlebarInteractionView)
+    #expect(dragArea.mouseDownCanMoveWindow)
+    dragArea.mouseDown(with: try window.mouseEvent(.leftMouseDown, at: point(edge - 1)))
+    #expect(window.dragRequests == 1)
+    try window.click(at: point(edge - 1), count: 1)
+    try #require(state.previewAssetID == nil)
+
+    // 從可見照片按下，越界放開，再快速點第二下。AppKit 可能沿用第一次的接收者。
+    try window.click(at: point(edge + 2), count: 1, releaseAt: point(edge - 1))
+    try #require(state.previewAssetID == nil)
+    try window.click(at: point(edge - 1), count: 2)
+    try #require(state.previewAssetID == nil)
+    try window.click(at: point(edge + 1), count: 1)
+    try #require(state.previewAssetID == pair.key)
+    await waitWhile(timeout: .seconds(2)) { state.previewPhase != .open }
+    try #require(state.previewPhase == .open)
+    let openTarget = try window.target(at: point(edge - 1), in: host)
+    #expect(!(openTarget is TitlebarInteractionView))
+    try #require(state.beginPreviewClose(after: .seconds(3)))
+    await waitWhile(timeout: .seconds(1)) {
+        host.layoutSubtreeIfNeeded()
+        return !((try? window.target(at: point(edge - 1), in: host)) is TitlebarInteractionView)
+    }
+    let closingTarget = try window.target(at: point(edge - 1), in: host)
+    try #require(closingTarget is TitlebarInteractionView)
+    try window.click(at: point(edge - 1), count: 1)
+    #expect(state.previewPhase == .closing)
+    #expect(state.previewAssetID == pair.key)
+
+    // 裝上正式工具列後，路徑仍由原生控制項接收，拖曳區只接手空隙。
+    state.closePreview()
+    let coordinator = WindowConfigurator.Coordinator(appState: state)
+    coordinator.configureIfNeeded(from: host)
+    defer { withExtendedLifetime(coordinator) {} }
+    let frameView = try #require(host.superview)
+    func breadcrumb(in view: NSView) -> BreadcrumbPathControl? {
+        if let path = view as? BreadcrumbPathControl { return path }
+        return view.subviews.lazy.compactMap(breadcrumb).first
+    }
+    await waitWhile(timeout: .seconds(2)) {
+        frameView.layoutSubtreeIfNeeded()
+        guard let path = breadcrumb(in: frameView) else { return true }
+        return path.isHiddenOrHasHiddenAncestor || path.bounds.isEmpty
+    }
+    let path = try #require(breadcrumb(in: frameView))
+    let center = path.convert(NSPoint(x: path.bounds.midX, y: path.bounds.midY), to: nil)
+    let pathTarget = try #require(try window.target(at: center, in: frameView))
+    #expect(pathTarget === path || pathTarget.isDescendant(of: path))
 }
 
 @Test @MainActor func browsingStationaryClicksAlternateInRealGallery() async throws {

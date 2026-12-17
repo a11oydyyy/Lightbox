@@ -143,8 +143,7 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         }
     }
 
-    // The opaque SwiftUI header is intentionally non-interactive. Route context
-    // clicks before they fall through its empty areas into the gallery below.
+    // 原生標題列與下方拖曳區共用相同的右鍵選單。
     private func showHeaderContextMenu(for event: NSEvent) -> Bool {
         guard !isHidden, let window, event.window === window,
               event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
@@ -152,7 +151,8 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         let screenPoint = window.convertPoint(toScreen: event.locationInWindow)
         let topInset = window.frame.maxY - screenPoint.y
         // Leave the native window controls and sidebar toggle to AppKit.
-        guard topInset >= 0, topInset < 52, screenPoint.x - window.frame.minX >= 152 else { return false }
+        guard topInset >= 0, topInset < LightboxControlMetrics.headerHeight,
+              screenPoint.x - window.frame.minX >= 152 else { return false }
         if editingPath && editor.bounds.contains(editor.convert(event.locationInWindow, from: nil)) { return false }
         if searching && searchField.bounds.contains(searchField.convert(event.locationInWindow, from: nil)) { return false }
         guard let menu = titleButton.menu else { return false }
