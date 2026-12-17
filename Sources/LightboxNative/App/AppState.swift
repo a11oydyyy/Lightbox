@@ -153,7 +153,18 @@ final class AppState: ObservableObject {
         didSet {
             guard galleryViewMode != oldValue else { return }
             LightboxSettingsStore.saveViewMode(galleryViewMode, defaults: libraryDefaults)
-            if galleryLayoutMode == .recursive, !isApplyingTabState { applyBrowsingScopeChange() }
+            guard !isApplyingTabState else { return }
+            if galleryLayoutMode == .recursive { applyBrowsingScopeChange() }
+            let focus = (selectedAssetID ?? galleryKeyboardFocusID).flatMap { activeAssetIDs.contains($0) ? $0 : nil }
+            galleryKeyboardFocusID = focus
+            if galleryViewMode == .grid {
+                // 切換時舊清單仍在。沒有焦點時沿用最上方可見照片，不建立選取。
+                let anchor = focus ?? previewSpaceAssetFrames
+                    .filter { $0.value.midY >= 52 && activeAssetIDs.contains($0.key) }
+                    .min { $0.value.minY < $1.value.minY }?.key
+                updateActiveTabScrollAnchor(anchor)
+                scrollRestoreGeneration &+= 1
+            }
         }
     }
     @Published var showFolderCards = LightboxSettingsStore.defaultShowFolderCards {
@@ -443,7 +454,13 @@ final class AppState: ObservableObject {
     var compareTrayAssets: [LightboxAsset] { compareTray.items }
     var compareTrayPulseID: LightboxAsset.ID? { compareTray.pulseID }
     var compareTrayRejectGeneration: Int { compareTray.rejectGeneration }
-    @Published var previewPhase: PreviewPhase = .closed
+    @Published var previewPhase: PreviewPhase = .closed {
+        didSet {
+            // 標記後自動換圖仍在同一次預覽。關閉或另開預覽時，原提示的
+            // 計時工作可能已隨視圖取消，不能讓下一張再顯示它。
+            if previewPhase != .open, cullFeedback != nil { cullFeedback = nil }
+        }
+    }
     /// The preview's keyboard layer has focus in the key window, so no text
     /// field does: the bare-key P, X, U and Z menu items are on only then.
     @Published var previewKeysActive = false

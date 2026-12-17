@@ -28,6 +28,15 @@ import SQLite3
     #expect(frame.maxY <= viewport.height - PreviewGeometry.bottomMargin + 0.001)
 }
 
+@Test func previewLoupeReturnsFromPannedPixelsDirectlyToThumbnail() {
+    let panned = CGRect(x: -1350, y: -720, width: 3000, height: 2000)
+    let thumbnail = CGRect(x: 18, y: 70, width: 228, height: 152)
+    #expect(PreviewGeometry.loupeReturnFrame(from: panned, to: thumbnail, progress: 0) == panned)
+    #expect(PreviewGeometry.loupeReturnFrame(from: panned, to: thumbnail, progress: 0.5)
+        == CGRect(x: -666, y: -325, width: 1614, height: 1076))
+    #expect(PreviewGeometry.loupeReturnFrame(from: panned, to: thumbnail, progress: 1) == thumbnail)
+}
+
 @Test func previewClosedFrameUsesRecordedCardFrame() async throws {
     let source = CGRect(x: 32, y: 88, width: 206, height: 310)
     let frame = PreviewGeometry.visibleFrame(
@@ -121,7 +130,8 @@ import SQLite3
     // outlast a main-actor stall from the other tests running in parallel.
     let closeDelay = Duration.seconds(3)
     try #require(state.beginPreviewClose(after: closeDelay, revealSourceAfter: .milliseconds(50)))
-    // Chrome returns immediately while the source pixels are still hidden.
+    // 標題列可跟隨背景恢復，底部工具列必須等縮回中的照片移除。
+    #expect(!state.isBottomBarVisible)
     #expect(state.isOverlayChromeVisible)
     #expect(state.previewSourceHiddenAssetID == asset.id)
     try #require(state.isPreviewClosing)
@@ -131,7 +141,9 @@ import SQLite3
     #expect(header.layer?.opacity == 1)
     #expect(header.hitTest(point) == nil)
     try #require(await waitForLightboxState { state.previewSourceHiddenAssetID == nil && state.isPreviewClosing })
+    #expect(!state.isBottomBarVisible)
     try #require(state.reopenPreviewDuringClose(for: asset.id))
+    #expect(!state.isBottomBarVisible)
     #expect(!state.isOverlayChromeVisible)
     header.refresh()
     #expect(header.layer?.opacity == 0)
@@ -139,6 +151,7 @@ import SQLite3
     #expect(state.previewAssetID == asset.id)
     #expect(!state.isOverlayChromeVisible)
     state.closePreview()
+    #expect(state.isBottomBarVisible)
     #expect(state.isOverlayChromeVisible)
     header.refresh()
     #expect(header.hitTest(point) != nil)

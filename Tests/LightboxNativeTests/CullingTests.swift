@@ -10,6 +10,26 @@ import Testing
     #expect(CullMark.keep.applied(to: ["Green"]) == ["Green"])
 }
 
+@MainActor
+@Test func previewCullingFeedbackEndsWithItsPresentation() throws {
+    let state = makeTestAppState()
+    let first = previewRouteAsset(id: "a", name: "a.jpg", addedAt: 0)
+    let second = previewRouteAsset(id: "b", name: "b.jpg", addedAt: 1)
+    state.showPreview(for: first)
+    state.cullFeedback = CullFeedback(mark: .reject)
+    try #require(state.beginPreviewClose())
+    #expect(state.cullFeedback == nil)
+    try #require(state.reopenPreviewDuringClose(for: first.id))
+    #expect(state.cullFeedback == nil)
+
+    state.cullFeedback = CullFeedback(mark: .keep)
+    state.showPreview(for: second)
+    #expect(state.cullFeedback == nil)
+    state.cullFeedback = CullFeedback(mark: .clear)
+    state.closePreview()
+    #expect(state.cullFeedback == nil)
+}
+
 // P keeps and X rejects the image on screen (Finder tags on the file) and
 // move to the next one, not past the last; U clears; ⌘Z puts tags back.
 @MainActor

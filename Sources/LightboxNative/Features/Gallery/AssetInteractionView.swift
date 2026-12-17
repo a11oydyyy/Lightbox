@@ -128,7 +128,11 @@ final class AssetInteractionView: NSView, NSDraggingSource {
     }
 
     static func canRestoreGalleryFocus(over responder: NSResponder?) -> Bool {
-        !(responder is NSTextView) && !(responder is NSControl)
+        // 切換動畫期間，原清單仍是第一回應者。只允許接手正在離開的清單。
+        if let table = responder as? FileListTableView {
+            return table.coordinator?.appState.galleryViewMode == .grid
+        }
+        return !(responder is NSTextView) && !(responder is NSControl)
     }
     private var showsKeyboardFocus = false
     var onFocusChanged: (Bool) -> Void = { _ in }

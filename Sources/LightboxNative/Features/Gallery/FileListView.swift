@@ -127,7 +127,7 @@ private struct FileListTable: NSViewRepresentable {
         table.autosaveName = "Lightbox.FileList"
         table.autosaveTableColumns = true
 
-        let scrollView = NSScrollView()
+        let scrollView = FileListScrollView()
         scrollView.documentView = table
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
@@ -153,6 +153,20 @@ private struct FileListTable: NSViewRepresentable {
 
     static func dismantleNSView(_ scrollView: NSScrollView, coordinator: FileListCoordinator) {
         coordinator.releaseFrameProvider()
+    }
+}
+
+/// AppKit 在底部留白上方繪製背景層，捲動中的可見列仍須收到點擊。
+/// 工具列在捲動視圖外，捲軸與表頭沿用原生命中判斷。
+private final class FileListScrollView: NSScrollView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        guard hit === self || hit === contentView || hit is NSVisualEffectView,
+              let table = documentView as? NSTableView else { return hit }
+        let local = convert(point, from: superview)
+        guard bounds.maxY - local.y <= contentInsets.bottom,
+              table.row(at: table.convert(local, from: self)) >= 0 else { return hit }
+        return table.hitTest(contentView.convert(local, from: self)) ?? hit
     }
 }
 
@@ -248,7 +262,7 @@ final class FileListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         var minimumWidth: CGFloat {
             switch self {
             case .name: 160
-            case .date: 128
+            case .date: 136
             case .size: 64
             case .kind: 96
             case .dimensions: 88
@@ -390,7 +404,11 @@ final class FileListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
     private func revealFocus(_ table: NSTableView) {
         if appState.galleryKeyboardScrollGeneration != lastScrollGeneration {
             lastScrollGeneration = appState.galleryKeyboardScrollGeneration
-            if let id = appState.galleryKeyboardFocusID, let row = rowByID[id] { table.scrollRowToVisible(row) }
+            if let id = appState.galleryKeyboardFocusID, let row = rowByID[id] {
+                table.scrollRowToVisible(row)
+            } else if let id = appState.activeTabScrollAnchorAssetID, let row = rowByID[id] {
+                table.scroll(NSPoint(x: 0, y: table.rect(ofRow: row).minY - FileListMetrics.headerHeight))
+            }
         }
         let hasOverlay = appState.hasActiveOverlay
         if hadOverlay, !hasOverlay, let window = table.window, window.firstResponder !== table {
@@ -444,7 +462,7 @@ final class FileListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         if let dateFormatters, dateFormatters.locale == locale { return dateFormatters }
         let short = DateFormatter()
         short.locale = locale
-        short.setLocalizedDateFormatFromTemplate("yMdjmm")
+        short.setLocalizedDateFormatFromTemplate("yMdHHmm")
         let full = DateFormatter()
         full.locale = locale
         full.dateStyle = .full
@@ -464,6 +482,7 @@ final class FileListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
             return text.folder
         case (.kind, .asset(let asset)):
             let ext = FileRenamer.split(asset.originalName).ext.lowercased()
+            if asset.isImage, !ext.isEmpty { return text.imageKind(ext.uppercased()) }
             if let kind = Self.kindByExtension[ext] { return kind }
             let kind = UTType(filenameExtension: ext)?.localizedDescription ?? ext.uppercased()
             Self.kindByExtension[ext] = kind

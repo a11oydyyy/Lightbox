@@ -212,7 +212,7 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
 
     func gestureRecognizer(_ gestureRecognizer: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
         guard gestureRecognizer === locationDoubleClick, event.window === window,
-              lastChromeVisible != false, !appState.hasActiveOverlay, appState.selectedAssetCount <= 1,
+              lastChromeVisible != false, !appState.hasActiveOverlay, !showsSelection,
               !editingPath, !searching, !event.modifierFlags.contains(.control),
               event.type == .leftMouseDown || event.type == .leftMouseUp else { return false }
         let point = convert(event.locationInWindow, from: nil)
@@ -403,12 +403,16 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         else { view.frame = target }
     }
 
+    private var showsSelection: Bool {
+        appState.selectedAssetCount > 1 || (appState.galleryViewMode == .grid && appState.hasExplicitSelection)
+    }
+
     private func layoutControls(animated: Bool) {
         let windowWidth = window?.frame.width ?? (bounds.width + 152)
         let origin = convert(.zero, to: nil).x
         let galleryInset: CGFloat = appState.sidebarCollapsed ? 0 : appState.sidebarWidth + 18
         let leading = max(0, galleryInset - origin)
-        let selecting = appState.selectedAssetCount > 1
+        let selecting = showsSelection
         let hasTransfer = appState.fileTransferProgress != nil
         // Selection only swaps the center slot; navigation and search stay put.
         for (index, button) in [back, forward, up].enumerated() {
@@ -552,7 +556,7 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         appState.cancelPendingFolderPath()
         pathEditingSession = UUID()
         appState.galleryKeyboardFocusID = nil
-        if appState.selectedAssetCount > 1 { appState.clearSelection() }
+        if showsSelection { appState.clearSelection() }
         editingPath = true
         editor.stringValue = appState.currentFolderURL.path
         editor.textColor = .labelColor
@@ -564,7 +568,7 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
     }
     @objc private func showSearch() {
         appState.galleryKeyboardFocusID = nil
-        if appState.selectedAssetCount > 1 { appState.clearSelection() }
+        if showsSelection { appState.clearSelection() }
         searching = true
         editingPath = false
         needsLayout = true

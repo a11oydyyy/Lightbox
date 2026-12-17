@@ -2,22 +2,70 @@ import SwiftUI
 
 struct PreviewControls: View {
     @EnvironmentObject private var appState: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var asset: LightboxAsset
     @LightboxViewState private var metadata: PreviewMetadata?
     @LightboxViewState private var metadataID = ""
     @Binding var showsInfo: Bool
     /// Shows the image at 100%; nil for files without full pixels to show.
     var onZoom: (() -> Void)? = nil
+    var imageBottom: CGFloat
+    @LightboxViewState private var controlsHeight: CGFloat = 64
 
     private var loadID: String { "\(asset.id)|\(asset.contentModifiedAt?.timeIntervalSince1970 ?? 0)|\(asset.fileSize ?? 0)" }
     private var details: PreviewMetadata? { metadataID == loadID ? metadata : nil }
-
 
     private var colorTags: [MacColorTag] {
         MacColorTag.all.filter { asset.tags.contains($0.name) }
     }
 
     var body: some View {
+        GeometryReader { proxy in
+            let top = PreviewGeometry.controlsTop(imageBottom: imageBottom, controlsHeight: controlsHeight,
+                                                   viewportHeight: proxy.size.height)
+            // 兩份說明各自在照片下方淡出、淡入，避免跨過新照片。
+            ZStack {
+                caption
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controlsHeight = $0 }
+                    .position(x: proxy.size.width / 2, y: top + controlsHeight / 2)
+                    .transition(.opacity)
+                    .id(asset.id)
+            }
+            .animation(MotionTokens.ifAllowed(MotionTokens.feedback, reduceMotion: reduceMotion), value: asset.id)
+            .clipShape(Rectangle().offset(y: imageBottom))
+
+            // 與關閉按鈕共用右側留白，換圖時不跟著檔名或圖片尺寸移動。
+            VStack(spacing: 6) {
+                Button { showsInfo.toggle() } label: {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: LightboxControlMetrics.iconSize, weight: .medium))
+                        .frame(width: LightboxControlMetrics.iconButtonSize, height: LightboxControlMetrics.iconButtonSize)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(LightboxButtonHoverStyle(shape: RoundedRectangle(cornerRadius: LightboxControlMetrics.cornerRadius)))
+                .help(localized("Image information"))
+                .accessibilityLabel(localized("Image information"))
+                .popover(isPresented: $showsInfo, arrowEdge: .trailing) { informationPanel }
+                if let onZoom {
+                    Button(action: onZoom) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: LightboxControlMetrics.iconSize, weight: .medium))
+                            .frame(width: LightboxControlMetrics.iconButtonSize, height: LightboxControlMetrics.iconButtonSize)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(LightboxButtonHoverStyle(shape: RoundedRectangle(cornerRadius: LightboxControlMetrics.cornerRadius)))
+                    .help(CullText(appState.appLanguage).zoomButton)
+                    .accessibilityLabel(CullText(appState.appLanguage).zoomButton)
+                }
+            }
+            .foregroundStyle(LightboxColorTokens.secondaryText)
+            .padding(.top, 58 + LightboxControlMetrics.iconButtonSize + 6)
+            .padding(.trailing, 22)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        }
+    }
+
+    private var caption: some View {
         // Three lines at most (name, capture, file) so the block fits the
         // space PreviewGeometry leaves below the image and never rides up onto it.
         VStack(spacing: 3) {
@@ -45,27 +93,6 @@ struct PreviewControls: View {
                         }
                     }
                     .fixedSize()
-                }
-                Button { showsInfo.toggle() } label: {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: LightboxControlMetrics.iconSize, weight: .medium))
-                        .frame(width: LightboxControlMetrics.iconButtonSize, height: LightboxControlMetrics.iconButtonSize)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(LightboxButtonHoverStyle(shape: RoundedRectangle(cornerRadius: LightboxControlMetrics.cornerRadius)))
-                .help(localized("Image information"))
-                .accessibilityLabel(localized("Image information"))
-                .popover(isPresented: $showsInfo, arrowEdge: .bottom) { informationPanel }
-                if let onZoom {
-                    Button(action: onZoom) {
-                        Image(systemName: "plus.magnifyingglass")
-                            .font(.system(size: LightboxControlMetrics.iconSize, weight: .medium))
-                            .frame(width: LightboxControlMetrics.iconButtonSize, height: LightboxControlMetrics.iconButtonSize)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(LightboxButtonHoverStyle(shape: RoundedRectangle(cornerRadius: LightboxControlMetrics.cornerRadius)))
-                    .help(CullText(appState.appLanguage).zoomButton)
-                    .accessibilityLabel(CullText(appState.appLanguage).zoomButton)
                 }
             }
             if let captureLine {

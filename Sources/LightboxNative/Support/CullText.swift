@@ -43,6 +43,12 @@ struct CullText {
         pick("Actual Size", "实际大小", "實際大小", "実際のサイズ")
     }
 
+    func comparisonZoom(_ zoomed: Bool) -> String {
+        zoomed
+            ? pick("Fit images (Z)", "适应窗口 (Z)", "適合視窗 (Z)", "ウインドウに合わせる (Z)")
+            : pick("Zoom together 2× (Z)", "同步放大 2 倍 (Z)", "同步放大 2 倍 (Z)", "すべてを2倍に拡大 (Z)")
+    }
+
     /// The preview's zoom button.
     var zoomButton: String {
         pick("Actual Size (Z)", "实际大小 (Z)", "實際大小 (Z)", "実際のサイズ (Z)")

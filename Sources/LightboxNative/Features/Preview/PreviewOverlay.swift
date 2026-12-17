@@ -26,9 +26,6 @@ struct PreviewOverlay: View {
     @LightboxViewState private var presentationTask: Task<Void, Never>?
     @LightboxViewState private var highResolutionTask: Task<Void, Never>?
     @LightboxViewState private var imageQuality: ImageCacheQuality = .thumbnail
-    /// Measured height of the details block below the image.
-    @LightboxViewState private var controlsHeight: CGFloat = 64
-
     var body: some View {
         GeometryReader { proxy in
             let keyboardSessionID = appState.previewSessionID
@@ -64,12 +61,6 @@ struct PreviewOverlay: View {
                 scale: scale,
                 maxRadius: min(size.width, size.height) / 2
             )
-            let controlsTop = PreviewGeometry.controlsTop(
-                imageBottom: presentedFrame.maxY,
-                controlsHeight: controlsHeight,
-                viewportHeight: proxy.size.height
-            )
-
             ZStack(alignment: .bottom) {
                 PreviewKeyboardLayer(
                     requestsFocus: !showsInformation,
@@ -188,25 +179,20 @@ struct PreviewOverlay: View {
                     .animation(MotionTokens.ifAllowed(MotionTokens.preview, reduceMotion: reduceMotion), value: asset.id)
 
                 if showsLoupe {
-                    PreviewLoupe(asset: asset, imageFrame: presentedFrame) { isZoomed = false }
+                    PreviewLoupe(asset: asset, imageFrame: presentedFrame, targetFrame: sourceFrame,
+                                 targetRadius: appState.previewSourceCornerRadius,
+                                 returnProgress: isPresented ? 0 : 1) { isZoomed = false }
+                        .allowsHitTesting(!isClosing)
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
                         .transition(.opacity)
                 }
 
-                PreviewControls(asset: asset, showsInfo: $showsInformation, onZoom: zoomAction)
-                    .background {
-                        GeometryReader { controls in
-                            Color.clear
-                                .onAppear { controlsHeight = controls.size.height }
-                                .onChange(of: controls.size.height) { _, height in controlsHeight = height }
-                        }
-                    }
+                PreviewControls(asset: asset, showsInfo: $showsInformation, onZoom: zoomAction,
+                                imageBottom: presentedFrame.maxY)
+                    .allowsHitTesting(isPresented && !showsLoupe && !isClosing)
+                    .accessibilityHidden(!isPresented || showsLoupe)
                     .previewChromePresentation(isVisible: isPresented && !showsLoupe, reduceMotion: reduceMotion)
-                    .position(
-                        x: proxy.size.width / 2,
-                        y: controlsTop + controlsHeight / 2
-                    )
             }
             .overlay {
                 if appState.activeAssets.count > 1 {
@@ -220,11 +206,12 @@ struct PreviewOverlay: View {
                         }
                     }
                     .padding(.horizontal, 22)
+                    .allowsHitTesting(isPresented && !showsLoupe && !isClosing)
                     .previewChromePresentation(isVisible: isPresented && !showsLoupe, reduceMotion: reduceMotion)
                 }
             }
             .overlay(alignment: .top) {
-                if showsLoupe, appState.cullFeedback == nil {
+                if showsLoupe, isPresented, appState.cullFeedback == nil {
                     PreviewZoomBadge()
                         .padding(.top, 58)
                         .transition(.opacity)
@@ -259,6 +246,9 @@ struct PreviewOverlay: View {
                 .accessibilityLabel(appState.localized(.close))
                 .padding(.top, 58)
                 .padding(.trailing, 22)
+                .allowsHitTesting(isPresented && !isClosing)
+                .accessibilityHidden(!isPresented)
+                .previewChromePresentation(isVisible: isPresented, reduceMotion: reduceMotion)
             }
             .onAppear {
                 if lockedAssetID != asset.id {
@@ -311,7 +301,7 @@ struct PreviewOverlay: View {
             .onChange(of: appState.previewZoomRequest) { toggleZoom() }
             .onChange(of: appState.isPreviewClosing) { _, closing in
                 if closing {
-                    closeFromExternalRoute()
+                    animateReturnToGallery()
                 } else if appState.isPreviewPresented, isClosing {
                     reopenFromExternalRoute()
                 }
@@ -418,13 +408,12 @@ struct PreviewOverlay: View {
     }
 
     private func toggleZoom() {
-        guard isZoomed || (canZoom && isPresented && !isClosing) else { return }
+        guard !isClosing, isZoomed || (canZoom && isPresented) else { return }
         showsInformation = false
         isZoomed.toggle()
     }
 
     private func closeAnimated() {
-        isZoomed = false
         let didBeginPresentation = isPresented
         let delay: Duration = reduceMotion || !didBeginPresentation ? .milliseconds(60) : MotionTokens.previewGeometryDuration
         let sourceRevealDelay: Duration = reduceMotion || !didBeginPresentation ? .milliseconds(0) : MotionTokens.previewSourceRevealDelay
@@ -448,21 +437,11 @@ struct PreviewOverlay: View {
             previewOverlayLogger.info("preview overlay close rejected-by-state asset=\(asset.originalName, privacy: .public)")
             return
         }
-        if let currentFrame = appState.previewSpaceFrame(for: asset.id) {
-            claimLockedGeometry()
-            lockedSourceFrame = currentFrame
-        }
-        isClosing = true
-        presentationTask?.cancel()
-        highResolutionTask?.cancel()
-        withAnimation(MotionTokens.ifAllowed(MotionTokens.previewGeometry, reduceMotion: reduceMotion)) {
-            isPresented = false
-        }
+        animateReturnToGallery()
     }
 
-    private func closeFromExternalRoute() {
+    private func animateReturnToGallery() {
         guard !isClosing else { return }
-        isZoomed = false
         if let currentFrame = appState.previewSpaceFrame(for: asset.id) {
             claimLockedGeometry()
             lockedSourceFrame = currentFrame
@@ -802,8 +781,10 @@ private struct PreviewBackgroundVeil: View {
 /// The gallery's opaque titlebar occupies the first 52 points of PreviewSpace.
 /// Keep this boundary fixed throughout opening, closing, and interrupted transitions.
 struct PreviewImageViewportClip: Shape {
+    var progress: CGFloat = 1
+
     func path(in rect: CGRect) -> Path {
-        let top = min(52, rect.height)
+        let top = min(52 * progress, rect.height)
         return Path(CGRect(x: rect.minX, y: rect.minY + top,
                            width: rect.width, height: max(0, rect.height - top)))
     }

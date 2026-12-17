@@ -28,7 +28,7 @@ extension AppState {
         guard selected.count >= 2 else { return }
         Self.comparisonLogger.info("comparison open selected=\(selected.count) source=\(self.selectedSourceID, privacy: .public)")
         ImageCache.shared.cancelOutstandingRequests(reason: "open-comparison")
-        openComparison(selected)
+        openComparison(selected, keepingSelection: true)
     }
 
     func startCompareTrayComparison() {
@@ -41,8 +41,8 @@ extension AppState {
         openComparison(compareTrayAssets)
     }
 
-    /// Ends any preview, then compares `assets`, the first one selected.
-    private func openComparison(_ assets: [LightboxAsset]) {
+    /// 從選取項目開啟時保留主圖與範圍起點，托盤仍可比較其他資料夾的照片。
+    private func openComparison(_ assets: [LightboxAsset], keepingSelection: Bool = false) {
         previewOpenTask?.cancel()
         previewCloseTask?.cancel()
         previewSourceRevealTask?.cancel()
@@ -56,6 +56,7 @@ extension AppState {
         previewSessionID = UUID()
         previewStepDirection = nil
         comparisonAssets = assets
+        guard !keepingSelection else { return }
         selectedAssetIDs = []
         selectionAnchorID = nil
         selectedAssetID = assets.first?.id

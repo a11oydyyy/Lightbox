@@ -9,15 +9,58 @@ import SwiftUI
 ///
 /// The full-resolution image is decoded here, for the shown image only, and
 /// never enters the shared thumbnail cache.
-struct PreviewLoupe: NSViewRepresentable {
+struct PreviewLoupe: View, Animatable {
+    var asset: LightboxAsset
+    var imageFrame: CGRect
+    var targetFrame: CGRect
+    var targetRadius: CGFloat
+    var returnProgress: CGFloat
+    var onDismiss: () -> Void
+
+    @LightboxViewState private var handle = LoupeHandle()
+
+    nonisolated var animatableData: CGFloat {
+        get { returnProgress }
+        set { returnProgress = newValue }
+    }
+
+    var body: some View {
+        // 只在退場時讀取原圖及平移後的位置。保留捲動視圖，反向連點時能回到原處。
+        let pixels = returnProgress > 0 ? handle.view?.displayedPixels : nil
+        ZStack {
+            LoupeScrollView(asset: asset, imageFrame: imageFrame, handle: handle, onDismiss: onDismiss)
+                .opacity(pixels == nil ? 1 : 0)
+                .allowsHitTesting(returnProgress == 0)
+            if let (image, frame) = pixels {
+                let rect = PreviewGeometry.loupeReturnFrame(from: frame, to: targetFrame, progress: returnProgress)
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .frame(width: rect.width, height: rect.height)
+                    .clipShape(RoundedRectangle(cornerRadius: targetRadius * returnProgress, style: .continuous))
+                    .position(x: rect.midX, y: rect.midY)
+                    .clipShape(PreviewImageViewportClip(progress: returnProgress))
+                    .allowsHitTesting(false)
+            }
+        }
+        .transaction { $0.animation = nil }
+    }
+}
+
+private final class LoupeHandle {
+    weak var view: PreviewLoupeView?
+}
+
+private struct LoupeScrollView: NSViewRepresentable {
     var asset: LightboxAsset
     /// The fitted preview's frame in this view's (top-left) coordinates. Where
     /// the pointer is on it when the loupe opens is where the loupe looks.
     var imageFrame: CGRect
+    var handle: LoupeHandle
     var onDismiss: () -> Void
 
     func makeNSView(context: Context) -> PreviewLoupeView {
         let view = PreviewLoupeView()
+        handle.view = view
         view.onDismiss = onDismiss
         view.show(asset, imageFrame: imageFrame)
         return view
@@ -37,6 +80,10 @@ final class PreviewLoupeView: NSView {
     var onDismiss: () -> Void = {}
     private let scrollView = NSScrollView()
     private let imageView = PreviewLoupeImageView()
+    var displayedPixels: (CGImage, CGRect)? {
+        guard let image = imageView.image else { return nil }
+        return (image, imageView.convert(imageView.bounds, to: self))
+    }
     private var assetID: LightboxAsset.ID?
     private var decodeTask: Task<Void, Never>?
     /// What the loupe looks at, as a fraction of the image; kept across steps.
@@ -208,6 +255,12 @@ final class PreviewLoupeView: NSView {
 
 /// Keeps an image smaller than the window in its middle.
 private final class PreviewLoupeClipView: NSClipView {
+    // 小圖四周的空白與圖片共用按下、拖曳及放開判斷。
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === self ? documentView : hit
+    }
+
     override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
         var rect = super.constrainBoundsRect(proposedBounds)
         guard let document = documentView?.frame else { return rect }
@@ -266,6 +319,7 @@ private final class PreviewLoupeImageView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        guard pressLocation != nil else { return }
         NSCursor.pop()
         dragStart = nil
         pressLocation = nil

@@ -24,6 +24,11 @@ extension AppState {
         !isComparing && (previewAssetID == nil || isPreviewClosing)
     }
 
+    // 縮回中的照片仍在工具列上層。等預覽移除才淡入，途中重新展開也不會閃現。
+    var isBottomBarVisible: Bool {
+        previewAssetID == nil && !isComparing
+    }
+
     var needsPreviewRootClickCatcher: Bool {
         isPreviewPresented && !previewInteractionLayerReady
     }

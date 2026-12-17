@@ -24,10 +24,6 @@ struct RootShellView: View {
         appState.isOverlayChromeVisible
     }
 
-    private var previewIsPresented: Bool {
-        appState.previewAssetID != nil
-    }
-
     private var chromeLeadingInset: CGFloat {
         !appState.sidebarCollapsed ? sidebarSlotWidth : 0
     }
@@ -128,12 +124,10 @@ struct RootShellView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.leading, chromeLeadingInset)
                     .opacity(appState.isComparing ? 0.42 : 1)
-                    .bottomPreviewChromePresentation(isVisible: !appState.isComparing, reduceMotion: reduceMotion)
-                    .allowsHitTesting(overlayChromeVisible && !previewIsPresented && !appState.isComparing)
-                    .accessibilityHidden(appState.hasActiveOverlay)
-                    // During close the veil restores the normal appearance;
-                    // hit testing and accessibility remain blocked above.
-                    .disabled(appState.hasActiveOverlay && !appState.isPreviewClosing)
+                    .bottomPreviewChromePresentation(isVisible: appState.isBottomBarVisible, reduceMotion: reduceMotion)
+                    .allowsHitTesting(appState.isBottomBarVisible)
+                    .accessibilityHidden(!appState.isBottomBarVisible)
+                    .disabled(!appState.isBottomBarVisible)
                     .padding(.bottom, 18)
             }
             .zIndex(3)
@@ -209,8 +203,36 @@ private struct PreviewRootClickCatcherLayer: NSViewRepresentable {
     }
 }
 
-private final class PreviewRootClickCatcherView: NSView {
+final class PreviewRootClickCatcherView: NSView {
     weak var appState: AppState?
+    private var clickMonitor: Any?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        clickMonitor = nil
+        guard let window else { return }
+        // AppKit 會將連點送回第一次按下的視圖。開啟時縮圖已停用，
+        // 關閉後預覽也可能尚未移除。這兩個方向都要讓視窗重新判斷點到了誰。
+        var previousDownInPreview = false
+        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self, weak window] event in
+            guard let window, event.window === window, let state = self?.appState else { return event }
+            let inPreview = state.isPreviewPresented
+            defer { previousDownInPreview = inPreview }
+            guard event.clickCount > 1, inPreview || previousDownInPreview,
+                  window.contentLayoutRect.contains(event.locationInWindow),
+                  !event.modifierFlags.contains(.control) else { return event }
+            return NSEvent.mouseEvent(
+                with: event.type, location: event.locationInWindow, modifierFlags: event.modifierFlags,
+                timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil,
+                eventNumber: event.eventNumber, clickCount: 1, pressure: event.pressure
+            ) ?? event
+        }
+    }
+
+    isolated deinit {
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+    }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let appState,

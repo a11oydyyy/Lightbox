@@ -27,5 +27,8 @@ struct FileListText {
     var tags: String { pick("Tags", "标签", "標籤", "タグ") }
     var location: String { pick("Where", "位置", "位置", "場所") }
     var folder: String { pick("Folder", "文件夹", "資料夾", "フォルダ") }
+    func imageKind(_ format: String) -> String {
+        pick("\(format) image", "\(format) 图像", "\(format) 影像", "\(format) 画像")
+    }
     var open: String { pick("Open", "打开", "打開", "開く") }
 }

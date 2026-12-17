@@ -607,7 +607,7 @@ private struct GalleryContentView: View {
 
         restoredScrollGeneration = generation
         let previousReveal = masonryReveal?.generation
-        requestScroll(to: anchorID, anchor: .top, using: proxy)
+        requestScroll(to: anchorID, anchor: anchorID == appState.galleryKeyboardFocusID ? .center : .top, using: proxy)
         if let reveal = masonryReveal?.generation, reveal != previousReveal {
             pendingRestoreReveal = reveal
             // Release the anchor even if the reveal never reports back.

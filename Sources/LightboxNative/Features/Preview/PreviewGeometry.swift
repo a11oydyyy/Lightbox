@@ -51,6 +51,14 @@ enum PreviewGeometry {
         return centeredFrame(size: previewSize, viewport: viewport)
     }
 
+    static func loupeReturnFrame(from start: CGRect, to end: CGRect, progress: CGFloat) -> CGRect {
+        let t = min(1, max(0, progress))
+        return CGRect(x: start.minX + (end.minX - start.minX) * t,
+                      y: start.minY + (end.minY - start.minY) * t,
+                      width: start.width + (end.width - start.width) * t,
+                      height: start.height + (end.height - start.height) * t)
+    }
+
     static func scale(sourceFrame: CGRect, previewSize: CGSize) -> CGSize {
         CGSize(
             width: sourceFrame.width / max(1, previewSize.width),

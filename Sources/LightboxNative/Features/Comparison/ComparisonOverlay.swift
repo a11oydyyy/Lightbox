@@ -12,7 +12,8 @@ struct ComparisonOverlay: View {
     @LightboxViewState private var isPresented = false
     @LightboxViewState private var isClosing = false
     @LightboxViewState private var paneFrames: [CGRect] = []
-    @LightboxViewState private var escapeMonitor: Any?
+    @LightboxViewState private var keyMonitor: Any?
+    @LightboxViewState private var zoom: ComparisonZoom?
 
     var body: some View {
         GeometryReader { proxy in
@@ -53,19 +54,6 @@ struct ComparisonOverlay: View {
                 .ignoresSafeArea()
                 .zIndex(10)
             }
-            .overlay(alignment: .topTrailing) {
-                Button(action: closeAnimated) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: LightboxControlMetrics.iconSize, weight: .medium))
-                        .foregroundStyle(LightboxColorTokens.secondaryText)
-                        .frame(width: LightboxControlMetrics.iconButtonSize, height: LightboxControlMetrics.iconButtonSize)
-                }
-                .buttonStyle(LightboxButtonHoverStyle(shape: RoundedRectangle(cornerRadius: LightboxControlMetrics.cornerRadius)))
-                .help(appState.localized(.close))
-                .accessibilityLabel(appState.localized(.close))
-                .padding(.top, 58)
-                .padding(.trailing, 22)
-            }
             .coordinateSpace(name: Self.coordinateSpaceName)
             .contentShape(Rectangle())
             .simultaneousGesture(
@@ -74,13 +62,40 @@ struct ComparisonOverlay: View {
                         closeIfBlank(at: value.location)
                     }
             )
+            .overlay(alignment: .topTrailing) {
+                HStack(spacing: 6) {
+                    let zoomLabel = CullText(appState.appLanguage).comparisonZoom(zoom != nil)
+                    Button { toggleZoom() } label: {
+                        Image(systemName: zoom == nil ? "plus.magnifyingglass" : "minus.magnifyingglass")
+                            .frame(width: LightboxControlMetrics.iconButtonSize, height: LightboxControlMetrics.iconButtonSize)
+                            .contentShape(Rectangle())
+                    }
+                    .help(zoomLabel)
+                    .accessibilityLabel(zoomLabel)
+                    Button(action: closeAnimated) {
+                        Image(systemName: "xmark")
+                            .frame(width: LightboxControlMetrics.iconButtonSize, height: LightboxControlMetrics.iconButtonSize)
+                            .contentShape(Rectangle())
+                    }
+                    .help(appState.localized(.close))
+                    .accessibilityLabel(appState.localized(.close))
+                }
+                .font(.system(size: LightboxControlMetrics.iconSize, weight: .medium))
+                .foregroundStyle(LightboxColorTokens.secondaryText)
+                .buttonStyle(LightboxButtonHoverStyle(shape: RoundedRectangle(cornerRadius: LightboxControlMetrics.cornerRadius)))
+                .padding(.top, isCompact ? 30 : 40)
+                .padding(.trailing, 22)
+                .allowsHitTesting(isPresented && !isClosing)
+                .accessibilityHidden(!isPresented)
+                .previewChromePresentation(isVisible: isPresented, reduceMotion: reduceMotion)
+            }
             .onPreferenceChange(ComparisonPaneFramePreferenceKey.self) { frames in
                 paneFrames = frames
             }
         }
         .transition(.opacity)
         .onAppear {
-            installEscapeMonitor()
+            installKeyMonitor()
 
             guard !reduceMotion else {
                 isPresented = true
@@ -92,7 +107,7 @@ struct ComparisonOverlay: View {
             }
         }
         .onDisappear {
-            removeEscapeMonitor()
+            removeKeyMonitor()
         }
     }
 
@@ -124,6 +139,7 @@ struct ComparisonOverlay: View {
         ComparisonPane(
             label: comparisonLabel(for: index),
             asset: assets[index],
+            zoom: $zoom,
             imageSize: index < layout.imageSizes.count ? layout.imageSizes[index] : .zero
         )
         .id(assets[index].id)
@@ -132,6 +148,10 @@ struct ComparisonOverlay: View {
 
     private func comparisonLabel(for index: Int) -> String {
         "\(index + 1)"
+    }
+
+    private func toggleZoom() {
+        zoom = zoom == nil ? ComparisonZoom() : nil
     }
 
     private func closeIfBlank(at point: CGPoint) {
@@ -155,24 +175,29 @@ struct ComparisonOverlay: View {
         }
     }
 
-    private func installEscapeMonitor() {
-        guard escapeMonitor == nil else { return }
+    private func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
         let ownerWindow = NSApp.keyWindow
-        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak ownerWindow] event in
-            guard let ownerWindow, event.window === ownerWindow, event.keyCode == 53,
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak ownerWindow] event in
+            guard let ownerWindow, event.window === ownerWindow,
                   event.window?.isKeyWindow == true,
                   !(event.window?.firstResponder is NSTextView),
                   event.modifierFlags.intersection([.command, .control, .option]).isEmpty
             else { return event }
-            closeAnimated()
+            if event.charactersIgnoringModifiers?.lowercased() == "z" {
+                if !event.isARepeat { toggleZoom() }
+                return nil
+            }
+            guard event.keyCode == 53 else { return event }
+            if zoom != nil { zoom = nil } else { closeAnimated() }
             return nil
         }
     }
 
-    private func removeEscapeMonitor() {
-        guard let escapeMonitor else { return }
-        NSEvent.removeMonitor(escapeMonitor)
-        self.escapeMonitor = nil
+    private func removeKeyMonitor() {
+        guard let keyMonitor else { return }
+        NSEvent.removeMonitor(keyMonitor)
+        self.keyMonitor = nil
     }
 }
 
@@ -240,12 +265,25 @@ private extension View {
     }
 }
 
+/// 兩倍放大時，錨點從 0 到 1 正好涵蓋可平移範圍。各圖共用比例，避免不同尺寸的照片越拖越偏。
+struct ComparisonZoom: Equatable {
+    var anchor: UnitPoint = .center
+
+    func translated(by delta: CGSize, in size: CGSize) -> Self {
+        guard size.width > 0, size.height > 0 else { return self }
+        return Self(anchor: UnitPoint(x: min(1, max(0, anchor.x - delta.width / size.width)),
+                                      y: min(1, max(0, anchor.y - delta.height / size.height))))
+    }
+}
+
 /// One compared image at its layout size, with its number on the image and
 /// its name and file summary directly below.
 private struct ComparisonPane: View {
     var label: String
     var asset: LightboxAsset
+    @Binding var zoom: ComparisonZoom?
     var imageSize: CGSize
+    @LightboxViewState private var dragOrigin: ComparisonZoom?
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: RadiusTokens.card, style: .continuous)
@@ -256,7 +294,18 @@ private struct ComparisonPane: View {
             AssetImageView(asset: asset, contentMode: .fill, quality: .comparison)
                 .imageDecodePriority(.high)
                 .frame(width: imageSize.width, height: imageSize.height)
+                .scaleEffect(zoom == nil ? 1 : 2, anchor: zoom?.anchor ?? .center)
                 .clipShape(shape)
+                .contentShape(shape)
+                .gesture(DragGesture(minimumDistance: 3)
+                    .onChanged { value in
+                        guard let zoom else { return }
+                        let start = dragOrigin ?? zoom
+                        dragOrigin = start
+                        self.zoom = start.translated(by: value.translation, in: imageSize)
+                    }
+                    .onEnded { _ in dragOrigin = nil }, isEnabled: zoom != nil)
+                .onChange(of: zoom == nil) { dragOrigin = nil }
                 .overlay { shape.strokeBorder(LightboxColorTokens.border.opacity(0.55), lineWidth: 0.5) }
                 .shadow(color: .black.opacity(0.14), radius: 12, y: 6)
                 .overlay(alignment: .topLeading) {
@@ -286,8 +335,8 @@ private struct ComparisonPane: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
-            // Narrow images borrow the gap beside them for a readable caption.
-            .frame(width: imageSize.width + ComparisonLayout.spacing - 4)
+            .frame(width: imageSize.width)
+            .help(asset.originalName)
         }
         .frame(width: imageSize.width)
     }
