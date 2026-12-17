@@ -24,7 +24,7 @@ struct GlassSidebar: View {
 
             ScrollViewReader { scrollProxy in
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 20) {
                     SidebarSection(
                         title: appState.localized(.tabs),
                         accessory: SidebarSectionAccessory(
@@ -59,13 +59,6 @@ struct GlassSidebar: View {
                                 )
                             }
                         }
-                    }
-
-                    if !visiblePinnedSources.isEmpty {
-                        Rectangle()
-                            .fill(LightboxColorTokens.border.opacity(0.65))
-                            .frame(height: 0.7)
-                            .padding(.horizontal, 12)
                     }
 
                     let locations = appState.sidebarLocations.filter { $0 != .volumes }
@@ -282,6 +275,8 @@ enum SidebarMetrics {
     /// Invisible resize strip between the panel and the gallery.
     static let resizeHandleWidth: CGFloat = 8
     static let accessorySize: CGFloat = 22
+    /// Every sidebar row: tabs, pinned and location folders, the trash.
+    static let rowHeight: CGFloat = 32
 }
 
 struct SidebarSectionAccessory {

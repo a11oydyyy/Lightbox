@@ -18,7 +18,9 @@ struct FolderGridPlacement {
     static let tileHeight: CGFloat = 48
     static let contentInset: CGFloat = 6
     static let thumbnailSize = CGSize(width: 48, height: 36)
-    static let thumbnailRadius: CGFloat = 6
+    /// Concentric with the tile: its 6pt corner less the 6pt inset, plus a
+    /// little so the cover never reads as square.
+    static let thumbnailRadius: CGFloat = 3
     static let iconTextGap: CGFloat = 10
     static let restFillOpacity: CGFloat = 0.045
     static let hoverFillOpacity = CGFloat(LightboxControlMetrics.hoverOpacity)

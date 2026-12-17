@@ -123,7 +123,7 @@ struct BottomScaleControl: View {
 
 }
 
-/// Gallery or list: two icons, the selected one in primary.
+/// Gallery or list: two icons, the selected one in primary on a soft capsule.
 private struct ViewModeToggle: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -149,6 +149,11 @@ private struct ViewModeToggle: View {
                 .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
                 .frame(width: 30, height: 24)
                 .bottomSelection(isSelected)
+                // The same filled capsule as Include Subfolders while on, so
+                // the bar has one way of saying "selected".
+                .background {
+                    if isSelected { Capsule(style: .continuous).fill(Color.primary.opacity(0.1)) }
+                }
                 .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(LightboxButtonHoverStyle(shape: Capsule(style: .continuous)))

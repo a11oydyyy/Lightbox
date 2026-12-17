@@ -23,7 +23,8 @@ struct NewTabView: View {
                 VStack(alignment: .leading, spacing: 40) {
                     VStack(alignment: .leading, spacing: 12) {
                         Text(appState.localized(.startBrowsing))
-                            .font(.system(size: 30, weight: .semibold))
+                            .font(.system(size: 28, weight: .semibold))
+                            .tracking(-0.3)
                             .foregroundStyle(LightboxColorTokens.primaryText)
                         Text(appState.localized(.startBrowsingHint))
                             .font(.system(size: 14))
@@ -84,8 +85,8 @@ struct NewTabView: View {
     }
 
     private var pinnedSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionTitle(appState.localized(.sidebarPinned))
+        VStack(alignment: .leading, spacing: 4) {
+            sectionTitle(appState.localized(.sidebarPinned)).padding(.bottom, 4)
             if pinned.isEmpty {
                 emptyText(appState.localized(.noPinnedFolders))
             } else {
@@ -98,8 +99,8 @@ struct NewTabView: View {
     }
 
     private var recentSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionTitle(appState.localized(.recentFolders))
+        VStack(alignment: .leading, spacing: 4) {
+            sectionTitle(appState.localized(.recentFolders)).padding(.bottom, 4)
             if recent.isEmpty {
                 emptyText(appState.localized(.noRecentFolders))
             } else {
@@ -110,14 +111,17 @@ struct NewTabView: View {
     }
 
     private func sectionTitle(_ title: String) -> some View {
-        Text(title).font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(LightboxColorTokens.primaryText)
+        // The sidebar's section header style, so the two lists read as one family.
+        Text(title).font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(LightboxColorTokens.secondaryText)
+            .padding(.horizontal, 8)
             .accessibilityAddTraits(.isHeader)
     }
 
     private func emptyText(_ text: String) -> some View {
         Text(text).font(.system(size: 12))
             .foregroundStyle(LightboxColorTokens.secondaryText)
+            .padding(.horizontal, 8)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -136,12 +140,12 @@ struct NewTabView: View {
         } label: {
             HStack(spacing: 12) {
                 SidebarSymbolIcon(symbol: "folder", url: url)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.system(size: 13, weight: .medium))
                         .foregroundStyle(LightboxColorTokens.primaryText)
                     Text((url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath)
                         .font(.system(size: 11))
-                        .foregroundStyle(LightboxColorTokens.secondaryText)
+                        .foregroundStyle(LightboxColorTokens.glyph)
                 }
                 .lineLimit(1)
                 .truncationMode(.middle)

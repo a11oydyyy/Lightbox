@@ -113,7 +113,7 @@ struct SortDirectionButton: View {
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(LightboxColorTokens.primaryText)
                 .frame(width: 26, height: 26)
-                .background(LightboxColorTokens.primaryText.opacity(0.045), in: Capsule(style: .continuous))
+                .background(LightboxColorTokens.primaryText.opacity(FilterSegmentThumb.trackOpacity), in: Capsule(style: .continuous))
                 .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(LightboxButtonHoverStyle(shape: Capsule(style: .continuous)))
@@ -141,7 +141,7 @@ struct FilterSegmentRow<Option: Hashable>: View {
         }
         .padding(2)
         .frame(maxWidth: .infinity)
-        .background(Capsule(style: .continuous).fill(LightboxColorTokens.primaryText.opacity(0.045)))
+        .background(Capsule(style: .continuous).fill(LightboxColorTokens.primaryText.opacity(FilterSegmentThumb.trackOpacity)))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
     }
@@ -167,7 +167,7 @@ struct FilterSegmentRow<Option: Hashable>: View {
                 .frame(height: 22)
                 .background {
                     if isSelected {
-                        LightboxSelectionSurface(shape: Capsule(style: .continuous))
+                        FilterSegmentThumb()
                             .matchedGeometryEffect(id: "filterSegmentSelection", in: selectionNamespace)
                     }
                 }
@@ -175,6 +175,24 @@ struct FilterSegmentRow<Option: Hashable>: View {
         }
         .buttonStyle(LightboxButtonHoverStyle(shape: Capsule(style: .continuous)))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// The chosen segment as a raised pill on the recessed track, as a native
+/// segmented control draws it: the control surface, a hairline and a soft
+/// shadow, so the choice reads by depth rather than by a darker grey.
+struct FilterSegmentThumb: View {
+    static let trackOpacity = 0.06
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let shape = Capsule(style: .continuous)
+        shape
+            .fill(LightboxColorTokens.control.opacity(colorScheme == .dark ? 0.9 : 1))
+            .overlay {
+                shape.strokeBorder(LightboxColorTokens.primaryText.opacity(colorScheme == .dark ? 0.1 : 0.05), lineWidth: 0.5)
+            }
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.3 : 0.1), radius: 1.5, y: 0.5)
     }
 }
 

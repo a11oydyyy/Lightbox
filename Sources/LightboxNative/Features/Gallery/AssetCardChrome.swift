@@ -23,16 +23,14 @@ struct CompareTrayMembershipBadge: View {
 /// The thumbnail itself still shows the unedited original.
 struct CameraRawSettingsBadge: View {
     var body: some View {
+        // A small dark disc, no ring: legible on light and dark photos
+        // without drawing a second outline on every edited card.
         Image(systemName: "slider.horizontal.3")
-            .font(.system(size: 8.5, weight: .semibold))
-            .foregroundStyle(.white.opacity(0.94))
-            .frame(width: 18, height: 18)
-            .background(.black.opacity(0.34), in: Circle())
-            .overlay {
-                Circle()
-                    .stroke(.white.opacity(0.42), lineWidth: 0.6)
-            }
-            .shadow(color: .black.opacity(0.22), radius: 2, y: 1)
+            .font(.system(size: 8, weight: .bold))
+            .foregroundStyle(.white.opacity(0.95))
+            .frame(width: 16, height: 16)
+            .background(.black.opacity(0.38), in: Circle())
+            .shadow(color: .black.opacity(0.16), radius: 1.5, y: 0.5)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }

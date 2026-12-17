@@ -505,7 +505,7 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
             pathCell.pathComponentCells = shown.map { crumb in
                 let component = NSPathComponentCell(textCell: crumb.title)
                 component.url = crumb.url
-                component.attributedStringValue = NSAttributedString(string: crumb.title, attributes: [.font: Self.crumbFont, .foregroundColor: NSColor.secondaryLabelColor])
+                component.attributedStringValue = NSAttributedString(string: crumb.title, attributes: [.font: Self.crumbFont, .foregroundColor: BreadcrumbPathControl.restingColor])
                 component.image = nil
                 return component
             }
@@ -622,6 +622,9 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
 /// Keep AppKit's path navigation while adding feedback only to ancestor text.
 @MainActor
 final class BreadcrumbPathControl: NSPathControl {
+    /// Ancestors rest a step below the title, so the header reads as one name
+    /// with its path beneath; hover lifts a crumb to label color.
+    static let restingColor = NSColor.tertiaryLabelColor
     private var hoverTracking: NSTrackingArea?
     private var hoveredIndex: Int?
 
@@ -686,7 +689,7 @@ final class BreadcrumbPathControl: NSPathControl {
             let item = pathItems[itemIndex]
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: font ?? NSFont.systemFont(ofSize: 11),
-                .foregroundColor: itemIndex == index ? NSColor.labelColor : NSColor.secondaryLabelColor
+                .foregroundColor: itemIndex == index ? NSColor.labelColor : Self.restingColor
             ]
             item.attributedTitle = NSAttributedString(string: item.title, attributes: attributes)
         }

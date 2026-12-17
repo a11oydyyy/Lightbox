@@ -80,7 +80,7 @@ struct SidebarPinnedFolderRow: View {
                     SidebarSymbolIcon(symbol: systemImage, tags: colorTags, isEmphasized: isSelected)
 
                     Text(title)
-                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                        .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
                         .lineLimit(1)
                         .truncationMode(.middle)
 
@@ -90,7 +90,7 @@ struct SidebarPinnedFolderRow: View {
                 }
                 .foregroundStyle(rowTextColor)
                 .padding(.leading, 8)
-                .frame(height: 36)
+                .frame(height: SidebarMetrics.rowHeight)
                 .contentShape(RoundedRectangle(cornerRadius: RadiusTokens.control, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -116,7 +116,7 @@ struct SidebarPinnedFolderRow: View {
             .help(isPinned ? appState.localized(.unpinFolder) : appState.localized(.pinCurrentPath))
         }
         .padding(.trailing, 6)
-        .frame(height: 36)
+        .frame(height: SidebarMetrics.rowHeight)
         .background {
             let shape = RoundedRectangle(cornerRadius: RadiusTokens.control, style: .continuous)
             // Only the active tab row has a fill; the current folder row is
@@ -280,7 +280,7 @@ struct SidebarFolderNode: View {
                         SidebarSymbolIcon(symbol: systemImage, tags: colorTags, isEmphasized: isSelected)
 
                         Text(title)
-                            .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                            .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
                             .lineLimit(1)
                             .truncationMode(.middle)
 
@@ -290,7 +290,7 @@ struct SidebarFolderNode: View {
                     }
                     .foregroundStyle(rowTextColor)
                     .padding(.leading, 8)
-                    .frame(height: 36)
+                    .frame(height: SidebarMetrics.rowHeight)
                     .contentShape(RoundedRectangle(cornerRadius: RadiusTokens.control, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -333,7 +333,7 @@ struct SidebarFolderNode: View {
                 .accessibilityValue(appState.localized(isExpanded ? .expandedState : .collapsedState))
             }
             .padding(.trailing, 6)
-            .frame(height: 36)
+            .frame(height: SidebarMetrics.rowHeight)
             .background {
                 let shape = RoundedRectangle(cornerRadius: RadiusTokens.control, style: .continuous)
                 // Only the active tab row has a fill; the current folder row is
@@ -489,14 +489,14 @@ struct SidebarTrashRow: View {
                 SidebarSymbolIcon(symbol: "trash", isEmphasized: isSelected)
 
                 Text(appState.localized(.trash))
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
                     .lineLimit(1)
 
                 Spacer()
             }
             .foregroundStyle(isSelected ? LightboxColorTokens.primaryText : LightboxColorTokens.secondaryText)
             .padding(.horizontal, 8)
-            .frame(height: 36)
+            .frame(height: SidebarMetrics.rowHeight)
             .background {
                 let shape = RoundedRectangle(cornerRadius: RadiusTokens.control, style: .continuous)
                 // Only the active tab row has a fill; the current folder row is
@@ -538,53 +538,54 @@ struct SidebarSymbolIcon: View {
     var symbol: String
     var tags: [String] = []
     var url: URL?
-    /// The active tab or current row: a neutral symbol steps up to primary text.
-    /// Location hues and Finder tag colors are unchanged.
+    /// The current row (or active tab): the symbol fills in and takes its
+    /// color. At rest every symbol is a graphite outline, so the column reads
+    /// as names, and a location's hue marks only where you are.
     var isEmphasized = false
     @LightboxViewState private var loadedTags: [String] = []
+
     private var filledSymbol: String {
         switch symbol {
         case "folder": "folder.fill"
         case "app": "square.stack.3d.up.fill"
         case "doc": "doc.text.fill"
-        case "arrow.down.circle": "tray.and.arrow.down.fill"
+        case "arrow.down.circle": "arrow.down.circle.fill"
         case "film": "film.fill"
         case "photo.on.rectangle": "photo.on.rectangle.angled"
         case "icloud": "icloud.fill"
         case "externaldrive": "externaldrive.fill"
         case "trash": "trash.fill"
+        case "plus.square": "plus.square.fill"
         default: symbol
         }
     }
-    private var color: Color {
-        // Fixed locations keep their system hue; folders are neutral unless a
-        // Finder tag colors them.
-        if let location = LightboxColorTokens.locationColor(symbol) {
-            return location
-        }
-        if symbol == "folder", let tag = MacColorTag.all.first(where: { (tags.isEmpty ? loadedTags : tags).contains($0.name) }) {
-            return tag.color
-        }
-        return isEmphasized ? LightboxColorTokens.primaryText : LightboxColorTokens.glyph
-    }
-    // Keep each symbol within one hue; layer contrast comes from tonal depth.
-    private var palette: (Color, Color, Color) {
+    private var outlineSymbol: String {
         switch symbol {
-        case "app":
-            return (color, color.opacity(0.65), color.opacity(0.42))
-        case "arrow.down.circle":
-            return (color, color.opacity(0.55), color.opacity(0.55))
-        case "photo.on.rectangle", "desktopcomputer":
-            return (color, color.opacity(0.55), color.opacity(0.75))
-        default:
-            return (color, color, color)
+        case "app": "square.stack.3d.up"
+        case "doc": "doc.text"
+        // desktopcomputer draws a filled screen; display is its outline.
+        case "desktopcomputer": "display"
+        default: symbol
         }
     }
+    private var tagColor: Color? {
+        guard symbol == "folder" else { return nil }
+        return MacColorTag.all.first(where: { (tags.isEmpty ? loadedTags : tags).contains($0.name) })?.color
+    }
+    private var color: Color {
+        if let tagColor { return tagColor }
+        if isEmphasized { return LightboxColorTokens.locationColor(symbol) ?? LightboxColorTokens.primaryText }
+        return LightboxColorTokens.glyph
+    }
+    /// Finder-tagged folders stay filled in their tag color: the tag is
+    /// information, not decoration.
+    private var isFilled: Bool { isEmphasized || tagColor != nil }
+
     var body: some View {
-        Image(systemName: filledSymbol)
-            .font(.system(size: 15, weight: .medium))
-            .symbolRenderingMode(symbol == "folder" ? .hierarchical : .palette)
-            .foregroundStyle(palette.0, palette.1, palette.2)
+        Image(systemName: isFilled ? filledSymbol : outlineSymbol)
+            .font(.system(size: 14, weight: isFilled ? .medium : .regular))
+            .symbolRenderingMode(isFilled ? .hierarchical : .monochrome)
+            .foregroundStyle(color)
             .frame(width: 20, height: 20)
             .accessibilityHidden(true)
             .task(id: url) {
@@ -608,12 +609,12 @@ struct SidebarTabRow: View {
                 HStack(spacing: 8) {
                     SidebarSymbolIcon(symbol: tab.isStartPage ? "plus.square" : "folder", url: tab.isStartPage ? nil : tab.folderURL, isEmphasized: active)
                     Text(appState.tabTitle(tab))
-                        .font(.system(size: 13, weight: active ? .semibold : .medium))
+                        .font(.system(size: 13, weight: active ? .semibold : .regular))
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer(minLength: 0)
                 }
-                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: SidebarMetrics.rowHeight, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -627,7 +628,8 @@ struct SidebarTabRow: View {
                     .contentShape(Circle())
             }
             .buttonStyle(LightboxButtonHoverStyle(shape: Circle()))
-            .opacity(active || hovering ? 1 : 0)
+            // On hover only, the active tab too: at rest the list is names alone.
+            .opacity(hovering ? 1 : 0)
             .help(appState.localized(.closeTab))
             .accessibilityLabel(appState.localized(.closeTab))
         }

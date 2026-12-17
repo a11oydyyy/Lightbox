@@ -124,7 +124,7 @@ struct ReorderableSidebarItems<Item: Identifiable, Row: View>: View where Item.I
     var move: ([Item.ID], Item.ID?) -> Void
     @ViewBuilder var row: (Item) -> Row
     @State private var drag: SidebarRowDrag<Item.ID>?
-    @State private var rowHeight: CGFloat = 36
+    @State private var rowHeight: CGFloat = SidebarMetrics.rowHeight
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static var spacing: CGFloat { 4 }

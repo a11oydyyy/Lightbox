@@ -47,7 +47,7 @@ private final class HeaderMouseUpReceiver: NSView {
     for item in items {
         item.image = nil
         item.attributedTitle = NSAttributedString(string: item.title, attributes: [
-            .font: path.font!, .foregroundColor: NSColor.secondaryLabelColor
+            .font: path.font!, .foregroundColor: BreadcrumbPathControl.restingColor
         ])
     }
     path.setPathItems(items)
@@ -70,12 +70,12 @@ private final class HeaderMouseUpReceiver: NSView {
     #expect(items[1].attributedTitle.attribute(.font, at: 0, effectiveRange: nil) as? NSFont == path.font)
 
     try move(to: NSPoint(x: before[1].maxX - 1, y: before[1].midY))
-    #expect(items.allSatisfy { $0.attributedTitle.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == .secondaryLabelColor })
+    #expect(items.allSatisfy { $0.attributedTitle.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == BreadcrumbPathControl.restingColor })
     try move(to: NSPoint(x: before.last!.midX, y: before.last!.midY))
-    #expect(items.allSatisfy { $0.attributedTitle.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == .secondaryLabelColor })
+    #expect(items.allSatisfy { $0.attributedTitle.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == BreadcrumbPathControl.restingColor })
     try move(to: NSPoint(x: ancestor.midX, y: ancestor.midY))
     path.setPathItems([])
-    #expect(items[1].attributedTitle.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == .secondaryLabelColor)
+    #expect(items[1].attributedTitle.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == BreadcrumbPathControl.restingColor)
 }
 
 /// Header controls live inside grouping views (the location slot fades as one).
