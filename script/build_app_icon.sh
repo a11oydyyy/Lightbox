@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Package the approved 1024 px Blender render. gen.py and restyle.py are for the original icon only.
+# Package the approved 2048 px master. gen.py and restyle.py are for the original icon only.
 # Usage: script/build_app_icon.sh [output.icns]
 # The default build also updates the README icon. ICON_WORK_DIR keeps the intermediate iconset.
 set -euo pipefail

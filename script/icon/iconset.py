@@ -2,28 +2,32 @@
 # requires-python = ">=3.10"
 # dependencies = ["Pillow>=10"]
 # ///
-"""Build the macOS iconset from the approved transparent Blender render."""
+"""Build the macOS iconset from the approved transparent Lightbox master."""
 
 import sys
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageFilter
 
 
 def build(master: Path, output: Path) -> None:
     with Image.open(master) as image:
-        if image.size != (1024, 1024) or image.mode != "RGBA":
-            raise ValueError("Expected a 1024 × 1024 RGBA master")
+        if image.size != (2048, 2048) or image.mode != "RGBA":
+            raise ValueError("Expected a 2048 × 2048 RGBA master")
         output.mkdir(parents=True, exist_ok=True)
         for points in (16, 32, 128, 256, 512):
             for scale, suffix in ((1, ""), (2, "@2x")):
                 size = points * scale
                 path = output / f"icon_{points}x{points}{suffix}.png"
-                if size == image.width:
-                    path.write_bytes(master.read_bytes())
-                else:
-                    # Match the approved proofs: area average in premultiplied alpha.
-                    image.resize((size, size), Image.Resampling.BOX).save(path)
+                icon = image.resize((size, size), Image.Resampling.LANCZOS)
+                if size <= 64:
+                    # Match the small proofs without sharpening the transparent edge.
+                    red, green, blue, alpha = icon.split()
+                    rgb = Image.merge("RGB", (red, green, blue)).filter(
+                        ImageFilter.UnsharpMask(radius=0.7, percent=50, threshold=2)
+                    )
+                    icon = Image.merge("RGBA", (*rgb.split(), alpha))
+                icon.save(path)
 
 
 if __name__ == "__main__":
