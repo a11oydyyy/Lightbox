@@ -206,7 +206,7 @@ private struct AuditFixture {
     try Data("replacement".utf8).write(to: f.url("b.jpg"))
     f.undo.undo()
     await state.fileOperationTask?.value
-    #expect(state.fileOperationAlert != nil)
+    #expect(state.statusNotice?.text != nil)
     f.undo.redo()
     await state.fileOperationTask?.value
     #expect(try Data(contentsOf: f.url("b.jpg")) == Data("replacement".utf8))
@@ -227,11 +227,11 @@ private struct AuditFixture {
     f.undo.undo(); f.undo.undo()
     await state.fileOperationTask?.value
     #expect(try Data(contentsOf: f.url("a.jpg")) == Data("original".utf8))
-    #expect(state.fileOperationAlert == nil)
+    #expect(state.statusNotice?.text == nil)
     f.undo.redo(); f.undo.redo()
     await state.fileOperationTask?.value
     #expect(try FileManager.default.contentsOfDirectory(atPath: f.work.path).isEmpty)
-    #expect(state.fileOperationAlert == nil)
+    #expect(state.statusNotice?.text == nil)
     #expect(state.pendingTrashOperations == 0 && state.trashMovingAssetIDs.isEmpty)
 }
 
@@ -250,7 +250,7 @@ private struct AuditFixture {
     await state.fileOperationTask?.value
     #expect(try Data(contentsOf: f.url("a.jpg")) == Data("original".utf8))
     #expect(try Data(contentsOf: f.url("b.jpg")) == Data("replacement".utf8))
-    #expect(state.fileOperationAlert == nil)
+    #expect(state.statusNotice?.text == nil)
     f.undo.redo(); f.undo.redo()
     await state.fileOperationTask?.value
     #expect(try FileManager.default.contentsOfDirectory(atPath: f.work.path) == ["b.jpg"])

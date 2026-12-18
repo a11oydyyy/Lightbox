@@ -226,6 +226,7 @@ import SQLite3
     #expect(appState.enqueueFileTransfer(sourceURLs: [source], to: targetTabID, operation: .copy))
     #expect(await waitForLightboxState { appState.fileTransferProgress?.phase == .completed })
     #expect(activityChanges >= ticks)
+    #expect(!appState.showsTransferProgress)
     // Previously each tick republished the app state three times.
     #expect(appStateChanges < 10, "app state published \(appStateChanges) times")
 }
@@ -297,6 +298,7 @@ import SQLite3
     #expect(await waitForLightboxState { appState.fileTransferProgress?.phase == .failed })
     try await Task.sleep(for: .seconds(3.4))
     #expect(appState.fileTransferProgress?.phase == .failed)
+    #expect(appState.showsTransferProgress)
     #expect(appState.fileTransferProgress?.currentName == missingSource.lastPathComponent)
 
     appState.dismissFileTransferStatus()

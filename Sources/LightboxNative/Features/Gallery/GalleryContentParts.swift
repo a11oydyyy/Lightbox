@@ -181,6 +181,7 @@ struct FolderRowView: View, Equatable {
     var expandedTitle: String
     var collapsedTitle: String
     var selectedFolderID: LibraryFolderEntry.ID?
+    var nudges: [LibraryFolderEntry.ID: Int] = [:]
     var summaries: FolderSummaryService? = nil
     var imageCountText: (Int) -> String = { "\($0)" }
     var clearSelection: () -> Void
@@ -197,6 +198,7 @@ struct FolderRowView: View, Equatable {
             && lhs.openInNewTabTitle == rhs.openInNewTabTitle && lhs.renameTitle == rhs.renameTitle
             && lhs.expandedTitle == rhs.expandedTitle && lhs.collapsedTitle == rhs.collapsedTitle
             && lhs.selectedFolderID == rhs.selectedFolderID && lhs.showsRelativePath == rhs.showsRelativePath
+            && lhs.nudges == rhs.nudges
     }
 
     var body: some View {
@@ -215,7 +217,7 @@ struct FolderRowView: View, Equatable {
                     renameTitle: renameTitle,
                     clearSelection: clearSelection, open: open, openInNewTab: openInNewTab,
                     rename: rename, reveal: reveal,
-                    summaries: summaries, imageCountText: imageCountText
+                    summaries: summaries, imageCountText: imageCountText, nudges: nudges
                 )
                 .frame(height: FolderGridPlacement(count: folders.count, width: availableWidth,
                                                   showsRelativePath: showsRelativePath, columnGuide: columnGuide).height)

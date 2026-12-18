@@ -171,10 +171,11 @@ private func contents(_ folder: URL) throws -> [String: String] {
     #expect(FileRenamer.createFolder(named: "a/b", in: parent) == .failure(.invalidCharacter))
     // Undo removes it only while it is empty.
     try Data([1]).write(to: created.appendingPathComponent("kept.jpg"))
-    #expect(!FileRenamer.removeEmptyFolder(created))
+    #expect(FileRenamer.removeEmptyFolder(created) == .notEmpty)
     #expect(FileManager.default.fileExists(atPath: created.appendingPathComponent("kept.jpg").path))
     try FileManager.default.removeItem(at: created.appendingPathComponent("kept.jpg"))
-    #expect(FileRenamer.removeEmptyFolder(created))
+    #expect(FileRenamer.removeEmptyFolder(created) == .removed)
+    #expect(FileRenamer.removeEmptyFolder(created) == .failed(ENOENT))
     #expect(!FileManager.default.fileExists(atPath: created.path))
 }
 
@@ -223,8 +224,8 @@ private func contents(_ folder: URL) throws -> [String: String] {
     // Something put inside keeps the folder; the undo says so.
     try Data([1]).write(to: folder.appendingPathComponent("b.jpg"))
     undo.undo()
-    await waitWhile { state.fileOperationAlert == nil }
-    #expect(state.fileOperationAlert == state.renameText.folderNotEmpty("草稿"))
+    await waitWhile { state.statusNotice?.text == nil }
+    #expect(state.statusNotice?.text == state.noticeText.folderNotEmpty("草稿"))
     #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("b.jpg").path))
     #expect(!undo.canUndo && !undo.canRedo)
 
@@ -305,19 +306,19 @@ final class FakeTrash: @unchecked Sendable {
 
     undo.undo()
     try await waitFor(["renamed.jpg", "b.jpg"])
-    #expect(state.fileOperationAlert == nil)
+    #expect(state.statusNotice?.text == nil)
     await waitWhile { !state.activeAssets.contains(where: { $0.originalName == "renamed.jpg" }) }
     #expect(undo.undoActionName == state.renameText.undoAction)
     undo.undo()
     try await waitFor(["a.jpg", "b.jpg"])
-    #expect(state.fileOperationAlert == nil)
+    #expect(state.statusNotice?.text == nil)
 
     undo.redo()
     try await waitFor(["renamed.jpg", "b.jpg"])
     await waitWhile { !state.activeAssets.contains(where: { $0.originalName == "renamed.jpg" }) }
     undo.redo()
     try await waitFor(["b.jpg"])
-    #expect(state.fileOperationAlert == nil)
+    #expect(state.statusNotice?.text == nil)
 }
 
 @Test func folderRenameMovesPathsInsideTheFolderOnly() {

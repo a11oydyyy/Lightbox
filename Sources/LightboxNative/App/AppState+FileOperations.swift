@@ -59,8 +59,9 @@ extension AppState {
             }
             let targetIDs = Set(targets.map { assetID(for: $0) })
             self?.trashMovingAssetIDs.formUnion(targetIDs)
-            let moves = await Task.detached(priority: .userInitiated) {
+            let (moves, failed) = await Task.detached(priority: .userInitiated) {
                 var moves: [FileRenameMove] = []
+                var failed: [URL] = []
                 var trashedPaths = Set<String>()
                 for target in targets {
                     guard !Task.isCancelled else { break }
@@ -73,19 +74,31 @@ extension AppState {
                             if let trashedSidecar = trashMover(sidecar) {
                                 moves.append(FileRenameMove(from: sidecar, to: trashedSidecar))
                                 trashedPaths.insert(sidecar.standardizedFileURL.path)
+                            } else {
+                                failed.append(sidecar)
                             }
                         }
                     } else {
                         Self.logger.error("system trash failed path=\(target.path, privacy: .public)")
+                        failed.append(target)
                     }
                 }
-                return moves
+                var reported = Set<String>()
+                return (moves, failed.filter {
+                    let path = $0.standardizedFileURL.path
+                    return !trashedPaths.contains(path) && reported.insert(path).inserted
+                })
             }.value
             undo.finish(with: moves)
             guard let self else { return }
             let removedIDs = Set(moves.map { assetID(for: $0.from) })
             self.applySystemTrashSuccesses(removedIDs, previewOrder: previewOrder, previewSession: previewSession)
             self.trashMovingAssetIDs.subtract(targetIDs)
+            if !failed.isEmpty {
+                self.showNotice(.error(self.noticeText.trashFailed,
+                                       detail: failed.map(\.lastPathComponent).joined(separator: "\n")))
+                self.nudgeAssets(Set(failed.map { assetID(for: $0) }))
+            }
             self.finishTrashOperation()
         }
     }
@@ -162,6 +175,10 @@ extension AppState {
 
             guard restored.succeeded else {
                 Self.logger.error("system trash restore failed id=\(assetID, privacy: .public) path=\(sourceURL.path, privacy: .public)")
+                let name = sourceURL.lastPathComponent
+                showNotice(.error(noticeText.putBackFailed(InlineNotice.shortName(name)),
+                                  detail: renameText.putBackFailed(name)))
+                nudgeAssets([assetID])
                 return
             }
 
@@ -289,6 +306,17 @@ extension AppState {
                     && request.originVisibleAssetIDs.allSatisfy { targetIDs.contains($0) }
                 guard !Task.isCancelled else { break }
 
+                // Nothing is written for a target that could not be read or tagged.
+                let untagged = targetIDs.subtracting(updatedTagsByID.keys)
+                if let feedback = request.cullFeedback, self.pendingCullFeedbackID == feedback.id {
+                    self.pendingCullFeedbackID = nil
+                    if untagged.isEmpty { self.cullFeedback = feedback }
+                }
+                if !untagged.isEmpty {
+                    self.showNotice(.error(self.noticeText.tagFailed))
+                    self.nudgeAssets(untagged)
+                }
+
                 self.applyTagCopies(updatedTagsByID)
                 self.clearCurrentTagFilterIfNeeded(
                     shouldClearCurrentFilter,
@@ -312,7 +340,10 @@ extension AppState {
     /// Opens a file in its default application, as Finder does on a double click.
     func openInDefaultApplication(_ asset: LightboxAsset) {
         guard let url = asset.sourceURL else { return }
-        withExistingFileURLs([url]) { state, existing in state.defaultApplicationOpener(existing) }
+        withExistingFileURLs([url]) { state, existing in
+            let failed = existing.filter { !state.defaultApplicationOpener($0) }
+            if !failed.isEmpty { state.reportOpenFailure(failed) }
+        }
     }
 
     func openWithApplication(_ asset: LightboxAsset, applicationURL: URL?) {
@@ -357,9 +388,12 @@ extension AppState {
     private func withExistingFileURLs(_ urls: [URL], action: @escaping @MainActor (AppState, [URL]) -> Void) {
         fileActionTask?.cancel()
         fileActionTask = Task { [weak self] in
-            guard let existing = try? await FileActionResolver.existingURLs(urls),
-                  !Task.isCancelled, let self else { return }
+            let existing = (try? await FileActionResolver.existingURLs(urls)) ?? []
+            guard !Task.isCancelled, let self else { return }
             self.fileActionTask = nil
+            let found = Set(existing.map { $0.standardizedFileURL.path })
+            let missing = urls.filter { !found.contains($0.standardizedFileURL.path) }
+            if !missing.isEmpty { self.reportOpenFailure(missing) }
             guard !existing.isEmpty else { return }
             action(self, existing)
         }
@@ -369,11 +403,19 @@ extension AppState {
         guard !urls.isEmpty else { return }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
-        NSWorkspace.shared.open(urls, withApplicationAt: applicationURL, configuration: configuration) { _, error in
+        NSWorkspace.shared.open(urls, withApplicationAt: applicationURL, configuration: configuration) { @Sendable [weak self] _, error in
             if let error {
                 Self.logger.error("open-with failed app=\(applicationURL.path, privacy: .public) count=\(urls.count) error=\(String(describing: error), privacy: .public)")
+                let detail = error.localizedDescription
+                Task { @MainActor in self?.reportOpenFailure(urls, detail: detail) }
             }
         }
+    }
+
+    func reportOpenFailure(_ urls: [URL], detail: String? = nil) {
+        let name = urls.count == 1 ? InlineNotice.shortName(urls[0].lastPathComponent) : selectedCountText(urls.count)
+        showNotice(.error(noticeText.openFailed(name), detail: detail))
+        nudgeAssets(at: urls)
     }
 
     func revealURLInFinder(_ url: URL) {
@@ -595,7 +637,8 @@ extension AppState {
             redo.finish(with: restored)
             guard let self else { return }
             if let name = failed.first {
-                self.fileOperationAlert = self.renameText.putBackFailed(name)
+                self.showNotice(.error(self.noticeText.putBackFailed(InlineNotice.shortName(name)),
+                                       detail: self.renameText.putBackFailed(name)))
             }
             self.refreshLibrary(preservingVisibleSnapshot: true)
             self.finishTrashOperation()

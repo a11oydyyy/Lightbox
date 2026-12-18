@@ -130,7 +130,18 @@ extension AppState {
         return currentFolderFilterTitle
     }
 
+    /// The header's text in place of the title: progress first, else a notice.
     var navigationActivityText: String? {
+        if let progress = navigationProgressText { return progress }
+        return statusNotice.map { $0.action == nil ? $0.text : "\($0.text) ·" }
+    }
+
+    /// The notice the header is showing, when no progress has its place.
+    var headerNotice: InlineNotice? {
+        navigationProgressText == nil ? statusNotice : nil
+    }
+
+    var navigationProgressText: String? {
         guard !isShowingStartPage else { return nil }
         if let status = searchStatus, status.isSearching || status.isLoadingMetadata {
             return LightboxLocalization.searchProgress(status, recursive: includesSubfolders, language: appLanguage)
@@ -383,8 +394,13 @@ extension AppState {
             defer {
                 if self?.pendingPinTasks[path]?.id == requestID { self?.pendingPinTasks[path] = nil }
             }
-            guard (try? await DirectoryAccessResolver.existingDirectory(standardizedURL, probe: probe)) == true,
-                  !Task.isCancelled, let self else { return }
+            let available = try? await DirectoryAccessResolver.existingDirectory(standardizedURL, probe: probe)
+            guard !Task.isCancelled, let self else { return }
+            guard available == true else {
+                self.showNotice(.error(self.noticeText.folderUnavailable, detail: standardizedURL.path))
+                self.nudgeFolder(at: standardizedURL)
+                return
+            }
             self.pinSource(LibrarySourceStore.makeExternalSource(rootURL: standardizedURL),
                            selectPinnedFolder: selectPinnedFolder)
         }

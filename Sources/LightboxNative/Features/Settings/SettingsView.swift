@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var updater = LightboxUpdateController.shared
+    @LightboxViewState private var shownUpdateState: UpdateState = .idle
     private var updateState: UpdateState { updater.updateState }
 
     var body: some View {
@@ -139,22 +140,46 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                SettingsInfoRow(title: appState.localized(.updates), value: updateStatusText)
-
-                Button {
-                    Task {
-                        await updater.checkForUpdates(appState: appState)
+                HStack {
+                    Text(appState.localized(.updates))
+                    Spacer()
+                    Text(updateStatusText)
+                        .foregroundStyle(updateFailed ? Color.red : Color.secondary)
+                        .help(updater.failureDetail ?? "")
+                        .id(updateStatusText)
+                        .transition(.opacity)
+                }
+                .animation(.easeInOut(duration: 0.2), value: updateStatusText)
+                .task(id: updateState) {
+                    let next = updateState
+                    if next.isBusy && !shownUpdateState.isBusy {
+                        try? await Task.sleep(for: WorkMotion.appearDelay)
                     }
-                } label: {
-                    HStack(spacing: 7) {
-                        if updateState.isBusy {
-                            ProgressView()
-                                .controlSize(.small)
+                    guard !Task.isCancelled, updateState == next else { return }
+                    shownUpdateState = next
+                }
+
+                HStack {
+                    Button {
+                        Task { await updater.checkForUpdates(appState: appState, origin: .settings) }
+                    } label: {
+                        WorkLabel(running: updateState == .checking, succeeded: updateState != .checkFailed) {
+                            Text(appState.localized(.checkForUpdates))
                         }
-                        Text(appState.localized(.checkForUpdates))
+                    }
+                    .disabled(updateState.isBusy)
+
+                    if offersInstall, let offer = updater.offer {
+                        Button {
+                            Task { await updater.install(offer, appState: appState, origin: .settings) }
+                        } label: {
+                            WorkLabel(running: isInstalling, succeeded: updateState != .failed) {
+                                Text(appState.noticeText.install)
+                            }
+                        }
+                        .disabled(updateState.isBusy)
                     }
                 }
-                .disabled(updateState.isBusy)
             }
         }
         .formStyle(.grouped)
@@ -179,8 +204,22 @@ struct SettingsView: View {
         }
     }
 
+    private var isInstalling: Bool {
+        updateState == .downloading || updateState == .installing
+    }
+
+    /// Stays through a failed install, so it can be tried again in place.
+    private var offersInstall: Bool {
+        if case .available = updateState { return true }
+        return isInstalling || updateState == .failed
+    }
+
+    private var updateFailed: Bool {
+        updateState == .failed || updateState == .checkFailed
+    }
+
     private var updateStatusText: String {
-        switch updateState {
+        switch updateState.isBusy ? shownUpdateState : updateState {
         case .idle:
             return appState.localized(.githubReleases)
         case .checking:
@@ -193,6 +232,8 @@ struct SettingsView: View {
             return String(format: appState.localized(.updateAvailableStatus), version)
         case let .upToDate(version):
             return String(format: appState.localized(.alreadyUpToDateStatus), version)
+        case .checkFailed:
+            return appState.noticeText.updateCheckFailed
         case .failed:
             return appState.localized(.updateCheckFailed)
         }

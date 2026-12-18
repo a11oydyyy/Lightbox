@@ -14,6 +14,8 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
     private lazy var locationDoubleClick = NSClickGestureRecognizer(target: self, action: #selector(zoomLocation))
     private let activity = NSView()
     private let activityLabel = NativeProgressLabel()
+    private let noticeButton = HeaderIconButton()
+    private var presentedNoticeID: InlineNotice.ID?
     private var lastActivityVisible: Bool?
     private var isFadingActivity = false
     private var activityTransitionGeneration = 0
@@ -28,6 +30,7 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
     private var pathEditingSession = UUID()
     private var editingPath = false {
         didSet {
+            appState.editingHeaderPath = editingPath
             if oldValue && !editingPath {
                 pathSubmissionTask?.cancel()
                 appState.cancelPendingFolderPath()
@@ -92,7 +95,16 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         activityLabel.alignment = .center
         activityLabel.lineBreakMode = .byClipping
         activityLabel.maximumNumberOfLines = 1
+        activityLabel.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(editNoticePath)))
         activity.addSubview(activityLabel)
+        noticeButton.isBordered = false
+        noticeButton.focusRingType = .none
+        noticeButton.font = titleButton.font
+        noticeButton.contentTintColor = NSColor(LightboxColorTokens.accent)
+        noticeButton.target = self
+        noticeButton.action = #selector(performNoticeAction)
+        noticeButton.isHidden = true
+        activity.addSubview(noticeButton)
         locationSlot.addSubview(activity)
         ancestors.focusRingType = .none
         ancestors.pathStyle = .standard
@@ -128,7 +140,10 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         if let monitor = outsideClickMonitor { NSEvent.removeMonitor(monitor) }
         outsideClickMonitor = nil
         NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
-        guard let window else { return }
+        guard let window else {
+            if editingPath { editingPath = false }
+            return
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(closeHeaderEditors), name: NSWindow.didResignKeyNotification, object: window)
         outsideClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             guard let self else { return event }
@@ -219,6 +234,9 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         let titleFrame = titleButton.isHidden ? NSRect.zero : titleButton.frame
         let pathFrame = ancestors.isHidden ? NSRect.zero : ancestors.frame
         let activityFrame = activity.isHidden ? NSRect.zero : activity.frame
+        // The notice's button takes its own clicks at once.
+        if !activity.isHidden, !noticeButton.isHidden,
+           noticeButton.bounds.contains(noticeButton.convert(event.locationInWindow, from: nil)) { return false }
         return [titleFrame, pathFrame, activityFrame].contains { !$0.isEmpty && $0.contains(point) }
     }
 
@@ -270,10 +288,9 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         titleButton.title = startPage ? appState.localized(.newTab) : appState.isViewingTrash ? appState.localized(.trash) : folderTitle
         titleButton.contentTintColor = .labelColor
         activityLabel.font = titleButton.font
-        activityLabel.textColor = titleButton.contentTintColor
         titleButton.toolTip = path
         titleButton.setAccessibilityLabel(titleButton.title)
-        updateActivity(appState.navigationActivityText)
+        updateActivity(appState.navigationActivityText, notice: appState.headerNotice)
         if breadcrumbsChanged {
             lastViewingTrash = appState.isViewingTrash
             // NSPathControl.url derives names/icons with synchronous volume
@@ -330,11 +347,21 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         needsLayout = true
     }
 
-    private func updateActivity(_ text: String?) {
+    private func updateActivity(_ text: String?, notice: InlineNotice?) {
+        let involvesNotice = presentedNoticeID != nil || notice != nil
+        presentedNoticeID = notice?.id
+        noticeButton.isEnabled = notice?.action != nil
+        // While fading out, the old words keep their color and button.
+        if text != nil {
+            activityLabel.textColor = notice?.kind == .error ? .systemRed : titleButton.contentTintColor
+            noticeButton.title = notice?.action?.title ?? ""
+            noticeButton.isHidden = notice?.action == nil
+        }
         let visible = text != nil
         if let text, lastActivityVisible == true, !isFadingActivity,
-           !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-           Self.caption(text) != Self.caption(activityLabel.stringValue) {
+           text != activityLabel.stringValue,
+           involvesNotice || (!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+               && Self.caption(text) != Self.caption(activityLabel.stringValue)) {
             // A new phase (copying → copied) crossfades; counts roll.
             let fade = CATransition()
             fade.type = .fade
@@ -342,13 +369,14 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
             activityLabel.layer?.add(fade, forKey: "phase")
         }
         if let text {
-            activityLabel.setText(text, animated: lastActivityVisible == true && !isFadingActivity)
+            activityLabel.setText(text, animated: !involvesNotice && lastActivityVisible == true && !isFadingActivity)
+            activityLabel.toolTip = notice?.detail ?? text
         } else {
             activityLabel.cancelPendingUpdates()
         }
         guard lastActivityVisible != visible else { return }
         let animated = lastActivityVisible != nil && window != nil
-            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            && (involvesNotice || !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         lastActivityVisible = visible
         isFadingActivity = animated
         activityTransitionGeneration &+= 1
@@ -404,7 +432,7 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
     }
 
     private var showsSelection: Bool {
-        appState.selectedAssetCount > 1 || (appState.galleryViewMode == .grid && appState.hasExplicitSelection)
+        appState.showsHeaderSelection
     }
 
     private func layoutControls(animated: Bool) {
@@ -412,8 +440,9 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         let origin = convert(.zero, to: nil).x
         let galleryInset: CGFloat = appState.sidebarCollapsed ? 0 : appState.sidebarWidth + 18
         let leading = max(0, galleryInset - origin)
-        let selecting = showsSelection
-        let hasTransfer = appState.fileTransferProgress != nil
+        // A passing notice takes the selection's place until it leaves.
+        let selecting = showsSelection && !(appState.headerNotice != nil && appState.transientNotice != nil)
+        let hasTransfer = appState.showsTransferProgress
         // Selection only swaps the center slot; navigation and search stay put.
         for (index, button) in [back, forward, up].enumerated() {
             place(button, at: NSRect(x: leading + CGFloat(index) * 32, y: 6, width: LightboxControlMetrics.iconButtonSize, height: LightboxControlMetrics.iconButtonSize), animated: animated)
@@ -434,11 +463,18 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         ]).width) + 20)
         place(titleButton, at: NSRect(x: center - titleWidth / 2, y: ancestors.pathItems.isEmpty ? 10 : 0, width: titleWidth, height: 23), animated: animated)
         // Give progress its full text width instead of the symmetric title limit.
-        let activityWidth = ceil(activityLabel.intrinsicContentSize.width)
-        let activityX = min(max(leftEdge, center - activityWidth / 2), max(0, rightEdge - activityWidth))
+        let available = max(0, rightEdge - leftEdge)
+        let buttonWidth = noticeButton.isHidden ? 0 : min(available, ceil(noticeButton.intrinsicContentSize.width) + 12)
+        let gap = buttonWidth > 0 ? min(4, available - buttonWidth) : 0
+        activityLabel.availableWidth = floor(available - buttonWidth - gap)
+        let labelWidth = min(activityLabel.availableWidth, ceil(activityLabel.intrinsicContentSize.width))
+        let activityWidth = labelWidth + gap + buttonWidth
+        let activityX = max(leftEdge, min(center - activityWidth / 2, rightEdge - activityWidth))
         place(activity, at: NSRect(x: activityX, y: ancestors.pathItems.isEmpty ? 10 : 0, width: activityWidth, height: 23), animated: animated)
-        let labelFrame = activity.bounds.insetBy(dx: 0, dy: 2)
+        let labelFrame = NSRect(x: 0, y: 2, width: labelWidth, height: 19)
         if activityLabel.frame != labelFrame { activityLabel.frame = labelFrame }
+        let buttonFrame = NSRect(x: labelWidth + gap, y: 0, width: buttonWidth, height: 23)
+        if noticeButton.frame != buttonFrame { noticeButton.frame = buttonFrame }
         let fittingStart = crumbStart(fitting: location.width)
         if fittingStart != shownCrumbStart { showCrumbs(from: fittingStart) }
         let ancestorWidth = min(location.width, ancestors.pathItems.reduce(CGFloat(0)) { $0 + Self.crumbWidth($1.title) })
@@ -544,6 +580,15 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
     @objc private func revealCurrentFolder() { appState.revealCurrentFolderInFinder() }
     @objc private func copyPath() { appState.copyCurrentPathToClipboard() }
     @objc private func pinPath() { if appState.canPinCurrentPath { appState.pinCurrentPath() } }
+    @objc private func performNoticeAction() {
+        guard let notice = appState.headerNotice, notice.id == presentedNoticeID else { return }
+        notice.action?.perform()
+    }
+
+    @objc private func editNoticePath() {
+        guard presentedNoticeID != nil, !appState.isShowingStartPage, !appState.isViewingTrash else { return }
+        beginPathEditing()
+    }
     @objc private func goBack() { appState.goBack() }
     @objc private func goForward() { appState.goForward() }
     @objc private func goUp() { appState.openParentFolder() }
@@ -613,7 +658,8 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
                 } else if opened == .unavailable {
                     self.editor.textColor = .systemRed
                     self.editor.toolTip = state.localized(.folderUnavailable)
-                    NSSound.beep()
+                    self.editor.lightboxNudge()
+                    InlineNotice.announce(state.localized(.folderUnavailable))
                 }
                 self.needsLayout = true
             }

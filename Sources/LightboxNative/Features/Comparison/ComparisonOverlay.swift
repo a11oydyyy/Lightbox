@@ -62,6 +62,9 @@ struct ComparisonOverlay: View {
                         closeIfBlank(at: value.location)
                     }
             )
+            .overlay(alignment: .top) {
+                OverlayNoticeSlot()
+            }
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 6) {
                     let zoomLabel = CullText(appState.appLanguage).comparisonZoom(zoom != nil)

@@ -66,11 +66,13 @@ extension AppState {
         guard previewPhase == .opening || previewPhase == .open,
               let asset = previewAsset, asset.isImage, asset.sourceURL != nil, !asset.isDeleted
         else { return }
+        let feedback = CullFeedback(mark: mark)
+        pendingCullFeedbackID = feedback.id
+        if cullFeedback != nil { cullFeedback = nil }
         enqueueTagMutation(TagMutationRequest(
-            tag: mark.tag ?? CullMark.keepTag, assets: [asset], action: .cull(mark),
+            tag: mark.tag ?? CullMark.keepTag, assets: [asset], action: .cull(mark), cullFeedback: feedback,
             undoStep: registerTagUndo(actionName: CullText(appLanguage).actionName(mark))
         ))
-        cullFeedback = CullFeedback(mark: mark)
         guard mark != .clear else { return }
         let images = activeAssets.filter(\.isImage)
         if let index = images.firstIndex(where: { $0.id == asset.id }), index < images.count - 1 {

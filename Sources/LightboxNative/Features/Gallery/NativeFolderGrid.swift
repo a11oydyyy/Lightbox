@@ -109,6 +109,8 @@ struct NativeFolderGrid: NSViewRepresentable {
     var reveal: (LibraryFolderEntry) -> Void
     var summaries: FolderSummaryService? = nil
     var imageCountText: (Int) -> String = { "\($0)" }
+    /// A new value nudges that folder's tile.
+    var nudges: [LibraryFolderEntry.ID: Int] = [:]
 
     func makeNSView(context: Context) -> NativeFolderGridView { NativeFolderGridView() }
     func updateNSView(_ view: NativeFolderGridView, context: Context) { view.configure(self) }
@@ -174,6 +176,9 @@ final class NativeFolderGridView: NSView, NSDraggingSource {
     /// Covers that arrived after their tile was drawn fade in from the placeholder.
     private var coverFadeStarts: [String: CFTimeInterval] = [:]
     private var coverFadeScheduled = false
+    private(set) var nudgeStarts: [String: CFTimeInterval] = [:]
+    private var nudgeFrameScheduled = false
+    private static let nudgeDuration: CFTimeInterval = 0.3
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -192,6 +197,10 @@ final class NativeFolderGridView: NSView, NSDraggingSource {
         if foldersChanged || configuration?.availableWidth != next.availableWidth
             || configuration?.columnGuide != next.columnGuide { textLines.removeAll(keepingCapacity: true) }
         let selectedChanged = configuration?.selectedFolderID != next.selectedFolderID
+        // Nothing moves on first appearance.
+        if let shown = configuration?.nudges, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            for (id, value) in next.nudges where shown[id] != value { nudgeStarts[id] = CACurrentMediaTime() }
+        }
         configuration = next
         placement = FolderGridPlacement(count: next.folders.count, width: next.availableWidth,
                                         showsRelativePath: next.showsRelativePath, columnGuide: next.columnGuide)
@@ -215,6 +224,34 @@ final class NativeFolderGridView: NSView, NSDraggingSource {
         }
         if selectedChanged, let id = next.selectedFolderID { focus(id: id) }
         needsDisplay = true
+        scheduleNudgeFrameIfNeeded()
+    }
+
+    /// The tile's sideways offset now: 3 pt, twice across, eased.
+    private func nudgeOffset(_ id: String) -> CGFloat {
+        guard let start = nudgeStarts[id] else { return 0 }
+        let progress = (CACurrentMediaTime() - start) / Self.nudgeDuration
+        guard progress < 1 else { return 0 }
+        let eased = progress * progress * (3 - 2 * progress)
+        return 3 * sin(eased * .pi * 4)
+    }
+
+    private func scheduleNudgeFrameIfNeeded() {
+        guard !nudgeStarts.isEmpty, !nudgeFrameScheduled else { return }
+        nudgeFrameScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
+            guard let self else { return }
+            self.nudgeFrameScheduled = false
+            let now = CACurrentMediaTime()
+            for (id, start) in self.nudgeStarts {
+                if let index = self.indicesByID[id] {
+                    self.setNeedsDisplay(self.placement.frame(at: index).insetBy(dx: -4, dy: 0))
+                }
+                // Removed only after its resting frame has been asked for.
+                if now - start >= Self.nudgeDuration { self.nudgeStarts.removeValue(forKey: id) }
+            }
+            self.scheduleNudgeFrameIfNeeded()
+        }
     }
 
     func stop() {
@@ -321,6 +358,11 @@ final class NativeFolderGridView: NSView, NSDraggingSource {
                 coverRequestedIDs.insert(folder.id)
                 missingCovers.append(index)
             }
+
+            let offset = nudgeOffset(folder.id)
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            if offset != 0 { NSGraphicsContext.current?.cgContext.translateBy(x: offset, y: 0) }
 
             // Tile: a faint resting fill makes each folder a clear target even
             // when only a few sit in a wide row.

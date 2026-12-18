@@ -174,6 +174,8 @@ struct PreviewOverlay: View {
                     // is no crossfade that would need the group to flatten; the L/R
                     // step crossfade uses only the faint 0.16 shadow, where dropping
                     // the group is visually indistinguishable.
+                    // Inside `id`, so stepping onto an image never replays it.
+                    .nudges(on: appState.assetNudges[asset.id] ?? 0)
                     .transition(previewStepTransition)
                     .id(asset.id)
                     .animation(MotionTokens.ifAllowed(MotionTokens.preview, reduceMotion: reduceMotion), value: asset.id)
@@ -211,7 +213,7 @@ struct PreviewOverlay: View {
                 }
             }
             .overlay(alignment: .top) {
-                if showsLoupe, isPresented, appState.cullFeedback == nil {
+                if showsLoupe, isPresented, appState.cullFeedback == nil, appState.transientNotice == nil {
                     PreviewZoomBadge()
                         .padding(.top, 58)
                         .transition(.opacity)
@@ -219,21 +221,26 @@ struct PreviewOverlay: View {
             }
             .animation(MotionTokens.ifAllowed(MotionTokens.quick, reduceMotion: reduceMotion), value: showsLoupe)
             .overlay(alignment: .top) {
-                if let feedback = appState.cullFeedback {
+                // An error takes the cull badge's place: the mark it names did not happen.
+                if let feedback = appState.cullFeedback, appState.transientNotice?.kind != .error {
                     CullFeedbackBadge(mark: feedback.mark)
                         .id(feedback.id)
                         .padding(.top, 58)
                         .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                        .task(id: feedback.id) {
-                            try? await Task.sleep(for: .milliseconds(900))
-                            guard !Task.isCancelled, appState.cullFeedback?.id == feedback.id else { return }
-                            withAnimation(MotionTokens.ifAllowed(MotionTokens.standard, reduceMotion: reduceMotion)) {
-                                appState.cullFeedback = nil
-                            }
-                        }
+                }
+            }
+            .task(id: appState.cullFeedback?.id) {
+                guard let id = appState.cullFeedback?.id else { return }
+                try? await Task.sleep(for: .milliseconds(900))
+                guard !Task.isCancelled, appState.cullFeedback?.id == id else { return }
+                withAnimation(MotionTokens.ifAllowed(MotionTokens.standard, reduceMotion: reduceMotion)) {
+                    appState.cullFeedback = nil
                 }
             }
             .animation(MotionTokens.ifAllowed(MotionTokens.quick, reduceMotion: reduceMotion), value: appState.cullFeedback)
+            .overlay(alignment: .top) {
+                OverlayNoticeSlot()
+            }
             .overlay(alignment: .topTrailing) {
                 Button(action: closeAnimated) {
                     Image(systemName: "xmark")
@@ -640,13 +647,7 @@ private struct CullFeedbackBadge: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(LightboxColorTokens.primaryText)
         }
-        .padding(.horizontal, 14)
-        .frame(height: 30)
-        .background(Capsule(style: .continuous).fill(LightboxColorTokens.control))
-        .overlay(Capsule(style: .continuous).stroke(LightboxColorTokens.border.opacity(0.6), lineWidth: 0.7))
-        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
-        .allowsHitTesting(false)
-        .accessibilityElement(children: .combine)
+        .previewBadgeChrome()
     }
 }
 
@@ -663,13 +664,48 @@ private struct PreviewZoomBadge: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(LightboxColorTokens.primaryText)
         }
-        .padding(.horizontal, 14)
-        .frame(height: 30)
-        .background(Capsule(style: .continuous).fill(LightboxColorTokens.control))
-        .overlay(Capsule(style: .continuous).stroke(LightboxColorTokens.border.opacity(0.6), lineWidth: 0.7))
-        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
-        .allowsHitTesting(false)
-        .accessibilityElement(children: .combine)
+        .previewBadgeChrome()
+    }
+}
+
+private extension View {
+    /// The capsule of the badges over a preview or comparison.
+    func previewBadgeChrome() -> some View {
+        padding(.horizontal, 14)
+            .frame(height: 30)
+            .background(Capsule(style: .continuous).fill(LightboxColorTokens.control))
+            .overlay(Capsule(style: .continuous).stroke(LightboxColorTokens.border.opacity(0.6), lineWidth: 0.7))
+            .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .combine)
+    }
+}
+
+/// The header's passing notice while a preview or comparison covers the header,
+/// in the same place as their badges.
+struct OverlayNoticeSlot: View {
+    @EnvironmentObject private var appState: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        // An info line waits for a cull badge to leave; an error replaces it.
+        let notice = appState.transientNotice.flatMap { notice in
+            notice.kind == .error || appState.cullFeedback == nil ? notice : nil
+        }
+        ZStack {
+            if let notice {
+                Text(notice.text)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(notice.kind == .error ? Color.red : LightboxColorTokens.primaryText)
+                    .lineLimit(1)
+                    .previewBadgeChrome()
+                    .help(notice.detail ?? notice.text)
+                    .id(notice.id)
+                    .transition(.opacity)
+            }
+        }
+        .padding(.top, 58)
+        .animation(MotionTokens.ifAllowed(MotionTokens.quick, reduceMotion: reduceMotion), value: notice?.id)
     }
 }
 

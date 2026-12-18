@@ -2,6 +2,14 @@ import AppKit
 import SwiftUI
 
 struct WindowConfigurator: NSViewRepresentable {
+    /// Marks the library window among the app's windows.
+    static let toolbarIdentifier = NSToolbar.Identifier("Lightbox.WindowHeader")
+
+    /// Whether the library window, and so its header, is on screen.
+    @MainActor static var isLibraryWindowOnScreen: Bool {
+        NSApp?.windows.contains { $0.toolbar?.identifier == toolbarIdentifier && $0.isVisible } ?? false
+    }
+
     @ObservedObject var appState: AppState
     /// Scan and transfer progress publish here, not on `appState`; observing
     /// it keeps the header current without re-rendering the window.
@@ -125,7 +133,7 @@ struct WindowConfigurator: NSViewRepresentable {
             window.toolbarStyle = .unified
             // An empty toolbar: it gives the titlebar its unified height and
             // places the window controls; the header is a titlebar accessory.
-            let toolbar = NSToolbar(identifier: "Lightbox.WindowHeader")
+            let toolbar = NSToolbar(identifier: WindowConfigurator.toolbarIdentifier)
             toolbar.displayMode = .iconOnly
             toolbar.allowsUserCustomization = false
             // Display-mode customization is independent of item customization.

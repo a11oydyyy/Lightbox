@@ -171,10 +171,6 @@ struct RootShellView: View {
         .sheet(item: $appState.newFolderRequest) { request in
             NewFolderSheet(appState: appState, request: request)
         }
-        .alert(appState.fileOperationAlert ?? "", isPresented: Binding(
-            get: { appState.fileOperationAlert != nil },
-            set: { if !$0 { appState.fileOperationAlert = nil } }
-        )) {}
     }
 
     // Freeze the gallery's column count for the duration of the ⌘B slot animation,

@@ -83,6 +83,8 @@ struct AssetCardView: View, Equatable {
     var menuTitles: AssetContextMenuTitles
     var usesReducedHover = false
     var isComparePulse = false
+    /// A new value nudges the card: something done to its file failed.
+    var nudge = 0
     var showsPressFeedback = true
     var dragSourceURLs: () -> [URL] = { [] }
     var onClick: (LightboxClickContext) -> Void
@@ -127,6 +129,7 @@ struct AssetCardView: View, Equatable {
             lhs.menuTitles == rhs.menuTitles &&
             lhs.usesReducedHover == rhs.usesReducedHover &&
             lhs.isComparePulse == rhs.isComparePulse &&
+            lhs.nudge == rhs.nudge &&
             lhs.showsPressFeedback == rhs.showsPressFeedback
     }
 
@@ -243,5 +246,6 @@ struct AssetCardView: View, Equatable {
             .animation(MotionTokens.ifAllowed(MotionTokens.quick, reduceMotion: reduceMotion), value: isComparePulse)
             .animation(MotionTokens.ifAllowed(MotionTokens.feedback, reduceMotion: reduceMotion), value: isPressed)
             .animation(MotionTokens.ifAllowed(MotionTokens.feedback, reduceMotion: reduceMotion), value: isSelected)
+            .nudges(on: nudge)
     }
 }

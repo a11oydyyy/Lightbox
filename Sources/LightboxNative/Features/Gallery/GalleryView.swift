@@ -165,6 +165,7 @@ private struct GalleryContentView: View {
                                 expandedTitle: appState.localized(.expandedState),
                                 collapsedTitle: appState.localized(.collapsedState),
                                 selectedFolderID: appState.selectedGalleryFolderID,
+                                nudges: appState.folderNudges,
                                 summaries: appState.folderSummaries,
                                 imageCountText: { appState.folderImageCountText($0) },
                                 clearSelection: { appState.clearSelection() },
@@ -862,6 +863,7 @@ private struct GalleryContentView: View {
             menuTitles: menuTitles,
             usesReducedHover: usesReducedHover,
             isComparePulse: appState.compareTrayPulseID == asset.id,
+            nudge: appState.assetNudges[asset.id] ?? 0,
             showsPressFeedback: !appState.hasExplicitSelection,
             dragSourceURLs: { appState.dragSourceURLs(for: asset) },
             onClick: { click in

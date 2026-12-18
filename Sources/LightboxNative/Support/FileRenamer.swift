@@ -183,8 +183,27 @@ enum FileRenamer {
 
     /// Removes a folder this app created, only while it is still empty: the
     /// undo of New Folder. Anything put inside keeps it on disk.
-    static func removeEmptyFolder(_ url: URL) -> Bool {
-        url.withUnsafeFileSystemRepresentation { rmdir($0) } == 0
+    enum FolderRemoval: Equatable {
+        case removed, notEmpty, failed(Int32)
+    }
+
+    static func removeEmptyFolder(_ url: URL) -> FolderRemoval {
+        url.withUnsafeFileSystemRepresentation { path in
+            guard rmdir(path) != 0 else { return .removed }
+            let code = errno
+            return code == ENOTEMPTY || code == EEXIST ? .notEmpty : .failed(code)
+        }
+    }
+
+    /// 批次改名回報的是目標檔名；多個資料夾有同名檔時不猜來源。
+    static func failedSource(for issue: FileRenameIssue, in items: [FileRenameItem]) -> URL? {
+        if items.count == 1 { return items.first?.url }
+        switch issue {
+        case .exists(let name), .failed(let name), .duplicate(let name):
+            let matches = items.filter { $0.newName == name }
+            return matches.count == 1 ? matches.first?.url : nil
+        default: return nil
+        }
     }
 
     /// The renames that put `moves` back.

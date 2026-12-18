@@ -113,7 +113,7 @@ private func names(in folder: URL) -> Set<String> {
 
     undo.undo()
     await waitFor(["IMG_1.CR3", "IMG_1.xmp", "IMG_1.JPG"])
-    #expect(state.fileOperationAlert == nil)
+    #expect(state.statusNotice?.text == nil)
     undo.redo()
     await waitFor(["IMG_1.JPG"])
 }

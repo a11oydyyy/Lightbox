@@ -29,10 +29,8 @@ struct LightboxCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .appInfo) {
-            Button(updateMenuTitle) {
-                Task { await updater.checkForUpdates(appState: appState) }
-            }
-            .disabled(updater.updateState.isBusy)
+            UpdateMenuItem(title: updateMenuTitle, appState: appState, updater: updater)
+                .disabled(updater.updateState.isBusy)
         }
 
         CommandGroup(replacing: .newItem) {
@@ -317,6 +315,23 @@ struct LightboxCommands: Commands {
                 Label(appState.localized(.showInFinder), systemImage: "finder")
             }
             .disabled(appState.explicitlySelectedAsset?.sourceURL == nil)
+        }
+    }
+}
+
+private struct UpdateMenuItem: View {
+    var title: String
+    var appState: AppState
+    var updater: LightboxUpdateController
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Button(title) {
+            // With no library window there is no header to answer in.
+            let origin = LightboxUpdateController.Origin.userCheck(
+                libraryWindowOnScreen: WindowConfigurator.isLibraryWindowOnScreen && appState.canPresentHeaderAction)
+            if origin == .settings { openSettings() }
+            Task { await updater.checkForUpdates(appState: appState, origin: origin) }
         }
     }
 }

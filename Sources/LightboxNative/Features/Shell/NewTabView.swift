@@ -1,9 +1,39 @@
 import AppKit
 import SwiftUI
 
+/// The row that could not be opened: it says so in place until the pointer
+/// leaves it or something else is clicked.
+struct UnavailableFolderMark: Equatable {
+    private(set) var path: String?
+    private var attempts = 0
+    private(set) var pendingPath: String?
+
+    mutating func begin(_ path: String) {
+        clear()
+        pendingPath = path
+    }
+
+    mutating func mark(_ path: String) {
+        pendingPath = nil
+        self.path = path
+        attempts += 1
+    }
+
+    /// Clears the mark; with a path, only when that row holds it.
+    mutating func clear(_ path: String? = nil) {
+        if path == nil || path == pendingPath { pendingPath = nil }
+        if path == nil || path == self.path { self.path = nil }
+    }
+
+    /// Nudges the marked row once for each failed attempt.
+    func nudge(for path: String) -> Int {
+        self.path == path ? attempts : 0
+    }
+}
+
 struct NewTabView: View {
     @EnvironmentObject private var appState: AppState
-    @LightboxViewState private var unavailablePath: String?
+    @LightboxViewState private var unavailable = UnavailableFolderMark()
     @LightboxViewState private var folderRequestID: UUID?
 
     private var pinned: [LibrarySource] {
@@ -49,18 +79,15 @@ struct NewTabView: View {
                 .padding(.horizontal, 32)
                 .padding(.top, max(92, geometry.size.height * 0.17))
                 .padding(.bottom, 48)
-                .frame(maxWidth: .infinity, alignment: .center)
+                // The whole page takes the click that clears a marked row.
+                .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .top)
+                .background {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { unavailable.clear() }
+                }
             }
         }
-        .alert(appState.localized(.folderUnavailable), isPresented: Binding(
-            get: { unavailablePath != nil }, set: { if !$0 { unavailablePath = nil } }
-        )) {
-            Button(appState.localized(.startOpenFolder)) { unavailablePath = nil; appState.addExternalSource() }
-            Button(appState.localized(.cancel), role: .cancel) { unavailablePath = nil }
-        } message: {
-            Text(unavailablePath ?? "")
-        }
         .onDisappear {
+            unavailable.clear()
             folderRequestID = nil
             appState.cancelPendingFolderPath()
         }
@@ -68,7 +95,7 @@ struct NewTabView: View {
 
     @ViewBuilder
     private var openFolderButton: some View {
-        let button = Button { appState.addExternalSource() } label: {
+        let button = Button { unavailable.clear(); appState.addExternalSource() } label: {
             // The style picks the label color: white on the graphite fill, dark
             // on the gray it turns in an inactive window (forced white vanished there).
             Label(appState.localized(.startOpenFolder), systemImage: "folder.badge.plus")
@@ -126,7 +153,9 @@ struct NewTabView: View {
     }
 
     private func folderRow(_ url: URL, title: String) -> some View {
-        Button {
+        let failed = unavailable.path == url.path
+        return Button {
+            unavailable.begin(url.path)
             let tabID = appState.activeTabID
             let requestID = UUID()
             folderRequestID = requestID
@@ -135,17 +164,29 @@ struct NewTabView: View {
                 let opened = await appState.openFolderPath(url.path)
                 guard folderRequestID == requestID, !Task.isCancelled,
                       appState.activeTabID == tabID, appState.isShowingStartPage else { return }
-                if opened == .unavailable { unavailablePath = url.path }
+                if opened == .unavailable, unavailable.pendingPath == url.path {
+                    unavailable.mark(url.path)
+                    InlineNotice.announce(appState.noticeText.folderUnavailable)
+                }
             }
         } label: {
             HStack(spacing: 12) {
                 SidebarSymbolIcon(symbol: "folder", url: url)
+                    .opacity(failed ? 0 : 1)
+                    .overlay {
+                        if failed {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .foregroundStyle(.red)
+                                .transition(.opacity)
+                        }
+                    }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.system(size: 13, weight: .medium))
                         .foregroundStyle(LightboxColorTokens.primaryText)
-                    Text((url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath)
+                    Text(failed ? appState.noticeText.folderUnavailable
+                         : (url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath)
                         .font(.system(size: 11))
-                        .foregroundStyle(LightboxColorTokens.glyph)
+                        .foregroundStyle(failed ? Color.red : LightboxColorTokens.glyph)
                 }
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -158,5 +199,8 @@ struct NewTabView: View {
         }
         .buttonStyle(LightboxButtonHoverStyle(shape: RoundedRectangle(cornerRadius: RadiusTokens.control, style: .continuous)))
         .help(url.path)
+        .animation(.easeInOut(duration: 0.2), value: failed)
+        .nudges(on: unavailable.nudge(for: url.path))
+        .onHover { if !$0 { unavailable.clear(url.path) } }
     }
 }

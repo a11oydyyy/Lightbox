@@ -159,10 +159,14 @@ private final class Trashed: @unchecked Sendable {
     #expect(try fm.contentsOfDirectory(atPath: folder.path).allSatisfy { !$0.hasPrefix(".lightbox-") })
 }
 
-@Test func renamedOriginalsAreAnnouncedOncePerRun() {
+@Test @MainActor func renamedOriginalsAreAnnouncedOncePerWindow() {
     let url = URL(fileURLWithPath: "/tmp/\(UUID().uuidString)/\(StaleTemporaryItems.renameTemporaryName(index: 0, original: "x.jpg"))")
-    #expect(StaleTemporaryItems.unannounced([url]) == [url])
-    #expect(StaleTemporaryItems.unannounced([url]).isEmpty)
+    let state = makeTestAppState()
+    for _ in 0..<2 { state.offerUnfinishedRenames([url], in: url.deletingLastPathComponent()) }
+    #expect(state.standingNotices.count == 1)
+    let other = makeTestAppState()
+    other.offerUnfinishedRenames([url], in: url.deletingLastPathComponent())
+    #expect(other.standingNotices.count == 1)
 }
 
 // The folder read reports temporary names even though hidden items are not listed.

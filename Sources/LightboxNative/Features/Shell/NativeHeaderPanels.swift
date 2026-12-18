@@ -56,6 +56,7 @@ struct TabAssetDropDelegate: DropDelegate {
 
 private struct FileTransferControl: View {
     @EnvironmentObject private var appState: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @LightboxViewState private var isPopoverPresented = false
 
     var progress: FileTransferProgress
@@ -78,8 +79,11 @@ private struct FileTransferControl: View {
                 Image(systemName: transferSymbol)
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(transferColor)
+                    .id(transferSymbol)
+                    .transition(.workSwap(reduceMotion: reduceMotion))
             }
             .frame(width: 23, height: 23)
+            .animation(WorkMotion.swap, value: transferSymbol)
             .contentShape(Circle())
         }
         .buttonStyle(LightboxButtonHoverStyle(shape: Circle()))
@@ -357,7 +361,7 @@ struct NativeHeaderPanel: View {
             case .sort: SortPopover(close: close)
             case .selection: HeaderSelectionBar(selection: appState.selection)
             case .transfer:
-                if let progress = appState.fileTransferProgress { FileTransferControl(progress: progress) }
+                if appState.showsTransferProgress, let progress = appState.fileTransferProgress { FileTransferControl(progress: progress) }
             }
         }
         .environmentObject(appState)

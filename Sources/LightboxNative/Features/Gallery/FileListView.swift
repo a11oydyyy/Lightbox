@@ -209,6 +209,8 @@ final class FileListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
     private var contentToken: ContentToken?
     private var isSyncing = false
     private var lastScrollGeneration = -1
+    /// Nil until the first update, so nothing moves on first appearance.
+    private var shownNudges: [String: Int]?
     private var hadOverlay = false
     private weak var table: NSTableView?
     private var providesFrames = false
@@ -326,6 +328,18 @@ final class FileListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         syncSort(table)
         syncSelection(table)
         revealFocus(table)
+        nudgeRows(table)
+    }
+
+    private func nudgeRows(_ table: NSTableView) {
+        var nudges = appState.assetNudges
+        for (id, value) in appState.folderNudges { nudges["folder:\(id)"] = value }
+        defer { shownNudges = nudges }
+        guard let shownNudges else { return }
+        for (id, value) in nudges where shownNudges[id] != value {
+            guard let row = rowByID[id] else { continue }
+            table.rowView(atRow: row, makeIfNecessary: false)?.lightboxNudge()
+        }
     }
 
     /// The grid hands its frame provider back when it goes away, which can

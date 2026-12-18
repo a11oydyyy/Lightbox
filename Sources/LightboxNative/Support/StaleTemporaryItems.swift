@@ -149,35 +149,7 @@ enum StaleTemporaryItems {
         return outcome
     }
 
-    // MARK: Alert
-
-    private static let alerted = Locked(Set<String>())
-
-    /// Paths not yet shown in this run, so a refresh never repeats the alert.
-    static func unannounced(_ urls: [URL]) -> [URL] {
-        alerted.withLock { shown in urls.filter { shown.insert($0.path).inserted } }
-    }
-
-    /// Shown as a sheet on `window`, so nothing waits on it. `restored` runs on
-    /// the main actor after the leftovers were put back.
-    @MainActor
-    static func presentRenamedOriginalsAlert(
-        _ urls: [URL], language: LightboxLanguage, window: NSWindow, restored: @escaping @MainActor () -> Void
-    ) {
-        guard !urls.isEmpty else { return }
-        let text = Text(language)
-        let alert = NSAlert()
-        alert.messageText = text.title(count: urls.count)
-        alert.addButton(withTitle: text.restore)
-        alert.addButton(withTitle: text.later)
-        alert.beginSheetModal(for: window) { response in
-            guard response == .alertFirstButtonReturn else { return }
-            Task.detached(priority: .userInitiated) {
-                _ = restore(urls)
-                await MainActor.run { restored() }
-            }
-        }
-    }
+    // MARK: Offer
 
     struct Text {
         let language: LightboxResolvedLanguage
@@ -197,7 +169,6 @@ enum StaleTemporaryItems {
                  "\(count) 個未完成的重新命名", "未完了の名前変更 \(count) 件")
         }
         var restore: String { pick("Restore", "还原", "還原", "復元") }
-        var later: String { pick("Later", "稍后", "稍後", "あとで") }
     }
 }
 

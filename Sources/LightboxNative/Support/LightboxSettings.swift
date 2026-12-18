@@ -77,8 +77,6 @@ enum LightboxTextKey: String, CaseIterable {
     case appearance
     case appDescription
     case assetMenu
-    case alreadyUpToDate
-    case alreadyUpToDateMessage
     case alreadyUpToDateStatus
     case cancel
     case checkForUpdates
@@ -218,8 +216,6 @@ enum LightboxTextKey: String, CaseIterable {
     case trash
     case trashAccessDenied
     case unpinFolder
-    case updateAvailable
-    case updateAvailableMessage
     case updateAvailableStatus
     case updateCheckFailed
     case updates
@@ -492,8 +488,6 @@ enum LightboxLocalization {
         .appearance: "Appearance",
         .appDescription: "Native image browser and comparison workspace.",
         .assetMenu: "Asset",
-        .alreadyUpToDate: "Lightbox is up to date",
-        .alreadyUpToDateMessage: "You are on the latest version (%@).",
         .alreadyUpToDateStatus: "Current: %@",
         .cancel: "Cancel",
         .checkForUpdates: "Check for Updates",
@@ -530,7 +524,7 @@ enum LightboxLocalization {
         .releaseNotes: "Release Notes",
         .reportIssue: "Report an Issue",
         .automaticallyCheckUpdates: "Automatically check for updates",
-        .automaticUpdateHelp: "Checks once a day. Asks before installing.",
+        .automaticUpdateHelp: "Checks once a day.",
         .lastUpdateCheck: "Last checked",
         .goBack: "Back",
         .goForward: "Forward",
@@ -621,8 +615,6 @@ enum LightboxLocalization {
         .trash: "Trash",
         .trashAccessDenied: "Allow Full Disk Access to view system Trash",
         .unpinFolder: "Unpin Folder",
-        .updateAvailable: "Update Available",
-        .updateAvailableMessage: "Lightbox %@ is available. Install it now? The app will restart.",
         .updateAvailableStatus: "Available: %@",
         .updateCheckFailed: "Update failed",
         .updates: "Updates",
@@ -649,8 +641,6 @@ enum LightboxLocalization {
         .appearance: "外观",
         .appDescription: "原生图片浏览与对比工作区。",
         .assetMenu: "图片",
-        .alreadyUpToDate: "Lightbox 已是最新版",
-        .alreadyUpToDateMessage: "当前已经是最新版本（%@）。",
         .alreadyUpToDateStatus: "当前版本：%@",
         .cancel: "取消",
         .checkForUpdates: "检查更新",
@@ -687,7 +677,7 @@ enum LightboxLocalization {
         .releaseNotes: "更新日志",
         .reportIssue: "反馈问题",
         .automaticallyCheckUpdates: "自动检查更新",
-        .automaticUpdateHelp: "每天检查一次，安装前会先询问。",
+        .automaticUpdateHelp: "每天检查一次",
         .lastUpdateCheck: "最近检查",
         .goBack: "后退",
         .goForward: "前进",
@@ -778,8 +768,6 @@ enum LightboxLocalization {
         .trash: "废纸篓",
         .trashAccessDenied: "允许完全磁盘访问后才能查看系统废纸篓",
         .unpinFolder: "取消固定文件夹",
-        .updateAvailable: "发现新版本",
-        .updateAvailableMessage: "Lightbox %@ 可用。现在安装吗？应用会自动重启。",
         .updateAvailableStatus: "可更新：%@",
         .updateCheckFailed: "更新失败",
         .updates: "更新",
@@ -806,8 +794,6 @@ enum LightboxLocalization {
         .appearance: "外觀",
         .appDescription: "原生圖片瀏覽與比較工作區。",
         .assetMenu: "圖片",
-        .alreadyUpToDate: "Lightbox 已是最新版",
-        .alreadyUpToDateMessage: "目前已經是最新版本（%@）。",
         .alreadyUpToDateStatus: "目前版本：%@",
         .cancel: "取消",
         .checkForUpdates: "檢查更新",
@@ -844,7 +830,7 @@ enum LightboxLocalization {
         .releaseNotes: "更新日誌",
         .reportIssue: "回報問題",
         .automaticallyCheckUpdates: "自動檢查更新",
-        .automaticUpdateHelp: "每天檢查一次，安裝前會先詢問。",
+        .automaticUpdateHelp: "每天檢查一次",
         .lastUpdateCheck: "最近檢查",
         .goBack: "後退",
         .goForward: "前進",
@@ -935,8 +921,6 @@ enum LightboxLocalization {
         .trash: "廢紙簍",
         .trashAccessDenied: "允許完整磁碟取用後才能查看系統廢紙簍",
         .unpinFolder: "取消固定資料夾",
-        .updateAvailable: "發現新版本",
-        .updateAvailableMessage: "Lightbox %@ 可用。現在安裝嗎？應用會自動重新啟動。",
         .updateAvailableStatus: "可更新：%@",
         .updateCheckFailed: "更新失敗",
         .updates: "更新",
@@ -963,8 +947,6 @@ enum LightboxLocalization {
         .appearance: "外観",
         .appDescription: "ネイティブ画像ブラウザと比較ワークスペース。",
         .assetMenu: "画像",
-        .alreadyUpToDate: "Lightbox は最新です",
-        .alreadyUpToDateMessage: "現在のバージョンは最新です（%@）。",
         .alreadyUpToDateStatus: "現在: %@",
         .cancel: "キャンセル",
         .checkForUpdates: "アップデートを確認",
@@ -1001,7 +983,7 @@ enum LightboxLocalization {
         .releaseNotes: "リリースノート",
         .reportIssue: "問題を報告",
         .automaticallyCheckUpdates: "アップデートを自動確認",
-        .automaticUpdateHelp: "1日1回確認し、インストール前に確認します。",
+        .automaticUpdateHelp: "1日1回確認",
         .lastUpdateCheck: "前回の確認",
         .goBack: "戻る",
         .goForward: "進む",
@@ -1092,8 +1074,6 @@ enum LightboxLocalization {
         .trash: "ゴミ箱",
         .trashAccessDenied: "システムのゴミ箱を表示するにはフルディスクアクセスを許可してください",
         .unpinFolder: "フォルダの固定を解除",
-        .updateAvailable: "アップデートがあります",
-        .updateAvailableMessage: "Lightbox %@ を利用できます。今すぐインストールしますか？アプリは再起動します。",
         .updateAvailableStatus: "利用可能: %@",
         .updateCheckFailed: "アップデートに失敗しました",
         .updates: "アップデート",

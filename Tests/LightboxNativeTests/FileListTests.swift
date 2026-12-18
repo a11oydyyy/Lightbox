@@ -19,7 +19,7 @@ import Testing
     let state = AppState(indexDatabaseURL: root.appendingPathComponent("index.sqlite"), libraryDefaults: defaults,
                          previewDimensionProbe: { _ in CGSize(width: 40, height: 60) },
                          searchDimensionProbe: { _ in CGSize(width: 40, height: 60) },
-                         defaultApplicationOpener: { opened.urls.append(contentsOf: $0) })
+                         defaultApplicationOpener: { opened.urls.append($0); return true })
     state.showsOtherFiles = true
     state.galleryViewMode = .list
     #expect(LightboxSettingsStore.loadViewMode(defaults: defaults) == .list)

@@ -76,9 +76,11 @@ extension AppState {
                                completion: @escaping @MainActor (FileRenameIssue?) -> Void) {
         // 在 undo 回呼內立即登記反向步驟，實際路徑則等前一筆操作完成才讀取。
         let undo = registerFileUndo(actionName: renameText.undoAction) { state, step in
+            let redoing = state.renameUndoManager()?.isRedoing == true
             state.enqueueRename(items: { FileRenamer.reversal(of: step.moves) }, includingSidecars: false) { issue in
                 guard let issue else { return }
-                state.fileOperationAlert = state.renameText.message(for: issue)
+                let source = FileRenamer.failedSource(for: issue, in: FileRenamer.reversal(of: step.moves))
+                state.reportUndoFailure(issue, at: source, redoing: redoing)
             }
         }
         renameUndoSteps.removeAll { $0.value == nil }
@@ -162,9 +164,10 @@ extension AppState {
         }
         let reversal = FileRenameItem(url: item.target, newName: item.url.lastPathComponent)
         let undo = registerFileUndo(actionName: renameText.undoAction) { state, _ in
+            let redoing = state.renameUndoManager()?.isRedoing == true
             state.renameFolder(reversal) { issue in
                 guard let issue else { return }
-                state.fileOperationAlert = state.renameText.message(for: issue)
+                state.reportUndoFailure(issue, at: reversal.url, redoing: redoing)
             }
         }
 
@@ -313,16 +316,23 @@ extension AppState {
         let redo = registerFileUndo(actionName: renameText.newFolderUndo) { state, _ in
             state.createFolder(named: name, in: parent) { issue in
                 guard let issue else { return }
-                state.fileOperationAlert = state.renameText.message(for: issue)
+                state.reportUndoFailure(issue, at: url, redoing: true)
             }
         }
 
         renameTask = enqueueFileOperation { [weak self] in
             let removed = await Task.detached(priority: .userInitiated) { FileRenamer.removeEmptyFolder(url) }.value
             guard let self else { return }
-            guard removed else {
+            guard removed == .removed else {
                 redo.cancel()
-                self.fileOperationAlert = self.renameText.folderNotEmpty(name)
+                if case .failed(let code) = removed {
+                    let detail = NSError(domain: NSPOSIXErrorDomain, code: Int(code)).localizedDescription
+                    self.showNotice(.error(self.noticeText.undoFailed(InlineNotice.shortName(name)), detail: detail))
+                } else {
+                    self.showNotice(.error(self.noticeText.folderNotEmpty(InlineNotice.shortName(name)),
+                                           detail: self.renameText.folderNotEmpty(name)))
+                }
+                self.nudgeFolder(at: url)
                 return
             }
             redo.finish(with: [FileRenameMove(from: parent, to: url)])

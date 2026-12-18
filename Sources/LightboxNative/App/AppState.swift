@@ -67,6 +67,7 @@ struct TagMutationRequest: Sendable {
     var originVisibleAssetIDs: Set<LightboxAsset.ID> = []
     var originFolderPath: String? = nil
     var originSearchText: String? = nil
+    var cullFeedback: CullFeedback?
     /// Given each asset's previous tags once written.
     var undoStep: TagUndoStep? = nil
 }
@@ -227,6 +228,7 @@ final class AppState: ObservableObject {
     }
     /// The preview's last culling mark, shown briefly over the image.
     @Published var cullFeedback: CullFeedback?
+    var pendingCullFeedbackID: UUID?
     /// The bottom bar's filter popover; the View menu opens it too.
     @Published var showsAttributeFilterPanel = false
     @Published var galleryLayoutMode: GalleryLayoutMode = .masonry {
@@ -307,8 +309,11 @@ final class AppState: ObservableObject {
     @Published var temporarySource: LibrarySource?
     @Published var currentFolderURL: URL = LibrarySource.defaultStartupSource().rootURL {
         didSet {
-            guard currentFolderURL.standardizedFileURL != oldValue.standardizedFileURL,
-                  !isApplyingTabState else { return }
+            guard currentFolderURL.standardizedFileURL != oldValue.standardizedFileURL else { return }
+            if standingNotices.contains(where: \.dropsOnLeave) {
+                standingNotices.removeAll(where: \.dropsOnLeave)
+            }
+            guard !isApplyingTabState else { return }
             cancelPendingFolderPath()
             restoreFolderSort()
         }
@@ -329,7 +334,7 @@ final class AppState: ObservableObject {
             captureActiveTabState()
         }
     }
-    @Published var searchStatus: LightboxSearchStatus?
+    @Published var searchStatus: LightboxSearchStatus? { didSet { updateNoticeExpiry() } }
     @Published var searchResultFolderEntries: [LibraryFolderEntry]? {
         didSet {
             guard !isApplyingTabState else { return }
@@ -458,7 +463,10 @@ final class AppState: ObservableObject {
         didSet {
             // 標記後自動換圖仍在同一次預覽。關閉或另開預覽時，原提示的
             // 計時工作可能已隨視圖取消，不能讓下一張再顯示它。
-            if previewPhase != .open, cullFeedback != nil { cullFeedback = nil }
+            if previewPhase != .open {
+                pendingCullFeedbackID = nil
+                if cullFeedback != nil { cullFeedback = nil }
+            }
         }
     }
     /// The preview's keyboard layer has focus in the key window, so no text
@@ -477,8 +485,30 @@ final class AppState: ObservableObject {
             guard activity.loadingStatus != newValue else { return }
             if (activity.loadingStatus == nil) != (newValue == nil) { objectWillChange.send() }
             activity.loadingStatus = newValue
+            updateNoticeExpiry()
         }
     }
+    @Published private(set) var showsTransferProgress = false
+    private var transferAppearanceTask: Task<Void, Never>?
+
+    private func presentTransfer(_ progress: FileTransferProgress?) {
+        fileTransferProgress = progress
+        if progress?.phase == .active {
+            guard !showsTransferProgress, transferAppearanceTask == nil else { return }
+            transferAppearanceTask = Task { [weak self] in
+                try? await Task.sleep(for: WorkMotion.appearDelay)
+                guard !Task.isCancelled, let self, fileTransferProgress?.phase == .active else { return }
+                showsTransferProgress = true
+                transferAppearanceTask = nil
+            }
+        } else {
+            transferAppearanceTask?.cancel()
+            transferAppearanceTask = nil
+            let show = progress != nil && (showsTransferProgress || progress?.phase == .failed)
+            if showsTransferProgress != show { showsTransferProgress = show }
+        }
+    }
+
     /// Mirrors `fileTransfers.progress` into `activity`, like
     /// `libraryLoadingStatus`.
     private(set) var fileTransferProgress: FileTransferProgress? {
@@ -536,8 +566,18 @@ final class AppState: ObservableObject {
     let quickLook: QuickLookController
     /// What Quick Look was last asked to show.
     var quickLookAssetIDs: [LightboxAsset.ID] = []
-    /// A file operation that failed with no sheet open to say so (an undone rename).
-    @Published var fileOperationAlert: String?
+    /// The header's passing notice, and the offers or work still standing
+    /// behind it (see `statusNotice`).
+    @Published var transientNotice: InlineNotice?
+    @Published var standingNotices: [InlineNotice] = []
+    var noticeExpiryTask: Task<Void, Never>?
+    var editingHeaderPath = false { didSet { updateNoticeExpiry() } }
+    var offeredRenamePaths: Set<String> = []
+    /// The cards to nudge, by asset; a new value nudges again.
+    @Published var assetNudges: [LightboxAsset.ID: Int] = [:]
+    var nudgeSerial = 0
+    /// The folder cards to nudge, the same way.
+    @Published var folderNudges: [LibraryFolderEntry.ID: Int] = [:]
     var folderPathTask: Task<FolderPathOpenResult, Never>?
     var folderPathRequestID: UUID?
     var pendingPinTasks: [String: (id: UUID, task: Task<Void, Never>)] = [:]
@@ -602,7 +642,7 @@ final class AppState: ObservableObject {
     let systemTrashRestorer: @Sendable (URL) async -> TrashRestoreResult
     let finderTagWriter: @Sendable ([String], URL) -> Bool
     /// Opens files in their default applications (non-image files on activation).
-    let defaultApplicationOpener: @MainActor ([URL]) -> Void
+    let defaultApplicationOpener: @MainActor (URL) -> Bool
     /// Where renames register their undo: the main window's, so ⌘Z works.
     let renameUndoManager: @MainActor () -> UndoManager?
     let compareTrayAssetLoader: @Sendable (URL, CGSize, MockPalette) -> LightboxAsset
@@ -656,9 +696,7 @@ final class AppState: ObservableObject {
         ) -> FileTransferResult = { request, progress in
             FileTransferService.perform(request, progress: progress)
         },
-        defaultApplicationOpener: @escaping @MainActor ([URL]) -> Void = { urls in
-            for url in urls { NSWorkspace.shared.open(url) }
-        },
+        defaultApplicationOpener: @escaping @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) },
         renameUndoManager: @escaping @MainActor () -> UndoManager? = { NSApp.mainWindow?.undoManager },
         quickLookPanel: QuickLookPanelDriving? = nil
     ) {
@@ -694,7 +732,7 @@ final class AppState: ObservableObject {
         showsHiddenItems = LightboxSettingsStore.loadShowsHiddenItems(defaults: libraryDefaults)
         showsOtherFiles = LightboxSettingsStore.loadShowsOtherFiles(defaults: libraryDefaults)
         trashDirectoryMonitor = DirectoryChangeMonitor(url: LightboxLibraryStore.primarySystemTrashFolder)
-        fileTransfers.onProgressChange = { [weak self] in self?.fileTransferProgress = $0 }
+        fileTransfers.onProgressChange = { [weak self] in self?.presentTransfer($0) }
         fileTransfers.onResult = { [weak self] in self?.applyFileTransferResult($0) }
         connectLibraryLoading()
         quickLook.onArrow = { [weak self] in self?.followQuickLook($0) }

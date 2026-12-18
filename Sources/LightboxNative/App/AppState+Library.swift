@@ -122,7 +122,6 @@ extension AppState {
         let showsOtherFiles = showsOtherFiles
         let tabID = activeTabID
         let trashMover = systemTrashMover
-        let language = appLanguage
         libraryLoadTask = Task.detached(priority: .userInitiated) { [weak self, source, showsHiddenItems, showsOtherFiles] in
             // SQLite reads and connection setup can wait on disk or another writer.
             // Never do them inside the main-actor tab activation path.
@@ -284,15 +283,7 @@ extension AppState {
                 Task.detached(priority: .utility) { [weak self] in
                     let outcome = StaleTemporaryItems.process(names: temporaryNames, in: folderURL, trash: trashMover)
                     guard !outcome.renamedOriginals.isEmpty else { return }
-                    await MainActor.run {
-                        guard let self, let window = NSApp.mainWindow ?? NSApp.keyWindow,
-                              window.isVisible, window.attachedSheet == nil else { return }
-                        let announced = StaleTemporaryItems.unannounced(outcome.renamedOriginals)
-                        guard !announced.isEmpty else { return }
-                        StaleTemporaryItems.presentRenamedOriginalsAlert(
-                            announced, language: language, window: window
-                        ) { [weak self] in self?.scheduleLibraryRefresh() }
-                    }
+                    await self?.offerUnfinishedRenames(outcome.renamedOriginals, in: folderURL)
                 }
             }
         }

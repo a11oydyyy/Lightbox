@@ -11,8 +11,15 @@ final class NativeProgressLabel: NSTextField {
         var current: CATextLayer
         var departing: CATextLayer?
     }
-    private static let numbers = try! NSRegularExpression(pattern: "[0-9][0-9,]*")
+    // A version such as 2.6.0 stays one run, so its dots are not set apart.
+    private static let numbers = try! NSRegularExpression(pattern: "[0-9]+(?:[,.][0-9]+)*")
     private var runs: [Run] = []
+    var availableWidth: CGFloat = .greatestFiniteMagnitude {
+        didSet {
+            guard oldValue != availableWidth, measuredSize.width > min(oldValue, availableWidth) else { return }
+            render(animated: false)
+        }
+    }
     private var pendingText: String?
     private var updateTask: Task<Void, Never>?
     private var measuredSize = NSSize.zero
@@ -106,11 +113,30 @@ final class NativeProgressLabel: NSTextField {
         result.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         return result
     }
+    /// 先依實際字寬縮短文字，避免 CATextLayer 在單行高度內截斷時整行消失。
+    private func fittingText() -> String {
+        var lower = 1
+        var upper = displayedText.count
+        var best = ""
+        while lower <= upper {
+            let limit = (lower + upper) / 2
+            let candidate = InlineNotice.shortName(displayedText, limit: limit)
+            if ceil((candidate as NSString).size(withAttributes: textAttributes).width) <= availableWidth {
+                best = candidate
+                lower = limit + 1
+            } else {
+                upper = limit - 1
+            }
+        }
+        return best
+    }
+
     private func render(animated: Bool) {
         guard let layer else { return }
         let oldTokens = runs.map(\.token)
-        let nextTokens = Self.tokens(in: displayedText)
         let nextSize = (displayedText as NSString).size(withAttributes: textAttributes)
+        let clipped = nextSize.width > availableWidth
+        let nextTokens = clipped ? [Token(text: fittingText(), isNumber: false)] : Self.tokens(in: displayedText)
         let changedSize = measuredSize != nextSize
         measuredSize = nextSize
         CATransaction.begin()
@@ -157,7 +183,8 @@ final class NativeProgressLabel: NSTextField {
             let end = (prefix as NSString).size(withAttributes: textAttributes).width
             run.container.frame = CGRect(x: x, y: 0, width: max(0, end - x), height: bounds.height)
             let size = (run.token.text as NSString).size(withAttributes: textAttributes)
-            run.current.frame = CGRect(x: 0, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+            let width = min(size.width, max(0, availableWidth - x))
+            run.current.frame = CGRect(x: 0, y: (bounds.height - size.height) / 2, width: width, height: size.height)
             if let departing = run.departing, let text = departing.string as? NSAttributedString {
                 let oldSize = text.size()
                 departing.frame = CGRect(x: 0, y: (bounds.height - oldSize.height) / 2, width: oldSize.width, height: oldSize.height)

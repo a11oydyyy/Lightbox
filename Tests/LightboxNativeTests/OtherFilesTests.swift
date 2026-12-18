@@ -76,7 +76,7 @@ private func click(count: Int) throws -> LightboxClickContext {
     let state = AppState(indexDatabaseURL: root.appendingPathComponent("index.sqlite"), libraryDefaults: defaults,
                          previewDimensionProbe: { _ in CGSize(width: 40, height: 60) },
                          searchDimensionProbe: { _ in CGSize(width: 40, height: 60) },
-                         defaultApplicationOpener: { opened.urls.append(contentsOf: $0) })
+                         defaultApplicationOpener: { opened.urls.append($0); return true })
     let source = LibrarySource.favorites(rootURL: work)
     state.sources = [source]
     state.chooseSource(source.id)
