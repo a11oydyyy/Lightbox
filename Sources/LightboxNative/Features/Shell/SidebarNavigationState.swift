@@ -1,5 +1,13 @@
 import SwiftUI
 
+enum SidebarSectionID: String {
+    case tabs, pinned, locations, volumes
+}
+
+extension EnvironmentValues {
+    @Entry var sidebarReorderPressed = false
+}
+
 enum SidebarRevealStep: Equatable {
     case waitingForChildren
     case missing
@@ -16,12 +24,28 @@ final class SidebarNavigationState: ObservableObject {
     private var loadedChildren: [SidebarTreeRowID: Set<SidebarTreeRowID>] = [:]
     @Published var recentlyUnpinnedSources: [LibrarySource] = []
     @Published private(set) var pinnedOrder: [String]
+    @Published var collapsedSections: Set<SidebarSectionID> {
+        didSet {
+            guard collapsedSections != oldValue else { return }
+            defaults.set(collapsedSections.map(\.rawValue).sorted(), forKey: Self.collapsedKey)
+        }
+    }
     private let defaults: UserDefaults
     private static let orderKey = "Lightbox.sidebarPinnedOrder"
+    private static let collapsedKey = "Lightbox.sidebarCollapsedSections"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         pinnedOrder = defaults.stringArray(forKey: Self.orderKey) ?? []
+        collapsedSections = Set((defaults.stringArray(forKey: Self.collapsedKey) ?? []).compactMap(SidebarSectionID.init(rawValue:)))
+    }
+
+    func toggleSection(_ id: SidebarSectionID) {
+        if collapsedSections.remove(id) == nil { collapsedSections.insert(id) }
+    }
+
+    func expandSection(_ id: SidebarSectionID) {
+        if collapsedSections.contains(id) { collapsedSections.remove(id) }
     }
 
     func registerChildren(_ children: Set<SidebarTreeRowID>, of parent: SidebarTreeRowID) {
@@ -123,11 +147,12 @@ struct ReorderableSidebarItems<Item: Identifiable, Row: View>: View where Item.I
     var items: [Item]
     var move: ([Item.ID], Item.ID?) -> Void
     @ViewBuilder var row: (Item) -> Row
+    @GestureState private var pressedID: Item.ID?
     @State private var drag: SidebarRowDrag<Item.ID>?
     @State private var rowHeight: CGFloat = SidebarMetrics.rowHeight
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private static var spacing: CGFloat { 4 }
+    private static var spacing: CGFloat { SidebarMetrics.rowSpacing }
     private static var coordinateSpace: String { "SidebarReorder" }
     private var pitch: CGFloat { rowHeight + Self.spacing }
 
@@ -136,6 +161,7 @@ struct ReorderableSidebarItems<Item: Identifiable, Row: View>: View where Item.I
             ForEach(items) { item in
                 let isDragged = drag?.id == item.id
                 row(item)
+                    .environment(\.sidebarReorderPressed, pressedID == item.id && drag == nil)
                     .background {
                         GeometryReader { proxy in
                             Color.clear.onAppear { rowHeight = proxy.size.height }
@@ -156,6 +182,14 @@ struct ReorderableSidebarItems<Item: Identifiable, Row: View>: View where Item.I
                                 withAnimation(MotionTokens.ifAllowed(MotionTokens.standard, reduceMotion: reduceMotion)) {
                                     drag = nil
                                 }
+                            }
+                    )
+                    // 排序手勢會延後 Button 的按壓狀態，先追蹤按下，移動後交還排序。
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.coordinateSpace))
+                            .updating($pressedID) { value, pressed, _ in
+                                let offset = value.translation
+                                pressed = hypot(offset.width, offset.height) < 6 ? item.id : nil
                             }
                     )
             }

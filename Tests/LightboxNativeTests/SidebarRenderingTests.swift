@@ -29,6 +29,80 @@ import Testing
     #expect(navigation.revealStep(for: target, available: [root]) == .waitingForChildren)
 }
 
+@Test @MainActor func sidebarCollapsedSectionsPersist() throws {
+    let suite = "LightboxSections-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let navigation = SidebarNavigationState(defaults: defaults)
+    #expect(navigation.collapsedSections.isEmpty)
+    navigation.toggleSection(.locations)
+    navigation.toggleSection(.tabs)
+    #expect(SidebarNavigationState(defaults: defaults).collapsedSections == [.locations, .tabs])
+    navigation.toggleSection(.tabs)
+    navigation.expandSection(.locations)
+    #expect(SidebarNavigationState(defaults: defaults).collapsedSections.isEmpty)
+}
+
+@Test @MainActor func newTabRevealsOnlyTheTabsSection() {
+    let state = makeTestAppState()
+    state.sidebarNavigation.collapsedSections = [.tabs, .locations]
+    let count = state.tabs.count
+    state.newTab()
+    #expect(state.tabs.count == count + 1)
+    #expect(state.sidebarNavigation.collapsedSections == [.locations])
+}
+
+@Test func sidebarTreeGuideMarksTheBranchToTheCurrentFolder() {
+    #expect(SidebarTreeGuide.leads("/a/b", to: "/a/b/c"))
+    #expect(SidebarTreeGuide.leads("/a/b", to: "/a/b"))
+    #expect(!SidebarTreeGuide.leads("/a/b", to: "/a/bc"))
+    #expect(!SidebarTreeGuide.leads("/a/b", to: nil))
+
+    let root = SidebarTreeGuide()
+    // Three children of a section root; the second leads to the current folder.
+    let children = (0..<3).map { root.child(parentDepth: 0, index: $0, count: 3, activeIndex: 1) }
+    #expect(children.map(\.branch) == [.passing, .target, .off])
+    #expect(children.map(\.isLast) == [false, false, true])
+    #expect(children.allSatisfy { $0.ancestors.isEmpty })
+    // Under each: the rail passes on to the current branch, stays faint, or has ended.
+    let grandchildren = children.map { $0.child(parentDepth: 1, index: 0, count: 1, activeIndex: nil) }
+    #expect(grandchildren.map(\.ancestors) == [[.active], [.faint], [.none]])
+    #expect(grandchildren.allSatisfy { $0.branch == .off && $0.isLast })
+}
+
+@Test func sidebarTreeGuideStaysOutOfHoverFills() {
+    for depth in 1...14 {
+        let fill = CGFloat(depth) * SidebarMetrics.treeIndent
+        // The static endpoint also leaves space for the 5pt corner radius.
+        let end = SidebarTreeGuide.elbowEnd(depth: depth)
+        #expect(end == fill - 1)
+        #expect(SidebarTreeGuide.railX(level: depth - 1) + 5 <= end)
+    }
+}
+
+@Test func sidebarTreeGuidePreservesFolderNamesAtEveryWidth() {
+    #expect(SidebarMetrics.treeIndent == 16)
+    #expect(SidebarTreeGuide.visibleDepth(3, sidebarWidth: 188) == 3)
+    #expect(SidebarTreeGuide.visibleDepth(6, sidebarWidth: 236) == 6)
+    for width in stride(from: CGFloat(188), through: 360, by: 1) {
+        for depth in [0, 1, 2, 3, 4, 6, 8, 14, 40] {
+            let visible = SidebarTreeGuide.visibleDepth(depth, sidebarWidth: width)
+            let row = width - 2 * SidebarMetrics.horizontalInset - CGFloat(visible) * SidebarMetrics.treeIndent
+            #expect(visible <= depth)
+            #expect(row - SidebarMetrics.folderChromeWidth >= 32)
+        }
+    }
+}
+
+@Test func sidebarTreeGuideContinuesThroughLevelsSharingTheLastColumn() {
+    let guide = SidebarTreeGuide(ancestors: [.faint, .active, .none])
+    #expect(guide.continuation(at: 2, childRail: .none) == .active)
+    #expect(guide.continuation(at: 3, childRail: .faint) == .faint)
+    #expect(guide.continuation(at: 3, childRail: .active) == .active)
+    #expect(guide.continuation(at: 3, childRail: .none) == .none)
+    #expect(guide.continuation(at: 4, childRail: .none) == .none)
+}
+
 // Exercise the actual nested lazy stacks and ScrollViewProxy, not just a route model.
 @Test @MainActor func sidebarLazilyRevealsLastAndDeepRowsAfterCollapseAndReload() async throws {
     let work = FileManager.default.temporaryDirectory.appendingPathComponent("LightboxSidebarLazy-\(UUID())").standardizedFileURL

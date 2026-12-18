@@ -51,6 +51,7 @@ extension AppState {
             layoutMode: current.layoutMode, thumbnailWidth: current.thumbnailWidth
         )
         tabSession.insert(tab, after: index)
+        sidebarNavigation.expandSection(.tabs)
         activateTab(tab.id, capturingCurrent: false)
     }
 

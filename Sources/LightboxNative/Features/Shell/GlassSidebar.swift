@@ -22,16 +22,20 @@ struct GlassSidebar: View {
                 .frame(height: SidebarMetrics.titlebarBandHeight)
                 .background(WindowHeaderDragArea())
 
+            SidebarScrollArea {
             ScrollViewReader { scrollProxy in
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 12) {
                     SidebarSection(
+                        id: .tabs,
                         title: appState.localized(.tabs),
+                        itemCount: appState.tabs.count,
+                        navigation: navigation,
                         accessory: SidebarSectionAccessory(
                             symbol: "plus",
                             label: appState.localized(.newTab),
                             help: "\(appState.localized(.newTab)) (⌘T)",
-                            action: { appState.newTab() }
+                            action: appState.newTab
                         )
                     ) {
                         ReorderableSidebarItems(items: appState.tabs, move: appState.reorderTabs) { tab in
@@ -40,7 +44,12 @@ struct GlassSidebar: View {
                     }
 
                     if !visiblePinnedSources.isEmpty {
-                        SidebarSection(title: appState.localized(.sidebarPinned)) {
+                        SidebarSection(
+                            id: .pinned,
+                            title: appState.localized(.sidebarPinned),
+                            itemCount: visiblePinnedSources.count,
+                            navigation: navigation
+                        ) {
                             ReorderableSidebarItems(items: visiblePinnedSources, move: { ids, target in
                                 navigation.reorder(ids, before: target, sources: visiblePinnedSources)
                             }) { source in
@@ -63,7 +72,12 @@ struct GlassSidebar: View {
 
                     let locations = appState.sidebarLocations.filter { $0 != .volumes }
                     if !locations.isEmpty {
-                        SidebarSection(title: appState.localized(.sidebarLocations)) {
+                        SidebarSection(
+                            id: .locations,
+                            title: appState.localized(.sidebarLocations),
+                            itemCount: locations.filter { appState.sidebarLocationDirectories[$0] != nil }.count,
+                            navigation: navigation
+                        ) {
                             ForEach(locations) { location in
                                 if let directory = appState.sidebarLocationDirectories[location] {
                                     let url = directory.url
@@ -91,7 +105,12 @@ struct GlassSidebar: View {
                     }
 
                     if appState.sidebarVisibleLocationIDs.contains(.volumes), !appState.sidebarVolumes.isEmpty {
-                        SidebarSection(title: appState.localized(.sidebarVolumes)) {
+                        SidebarSection(
+                            id: .volumes,
+                            title: appState.localized(.sidebarVolumes),
+                            itemCount: appState.sidebarVolumes.count,
+                            navigation: navigation
+                        ) {
                             ForEach(appState.sidebarVolumes) { volume in
                                 SidebarFolderNode(
                                     title: volume.displayName,
@@ -115,7 +134,7 @@ struct GlassSidebar: View {
                         }
                     }
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, SidebarMetrics.horizontalInset)
                 .padding(.top, 6)
                 .padding(.bottom, 12)
             }
@@ -130,14 +149,11 @@ struct GlassSidebar: View {
                 revealPending(using: scrollProxy, available: navigation.availableRows)
             }
             }
-
-            Divider()
-                .opacity(0.34)
-                .padding(.horizontal, 12)
-
-            SidebarTrashRow()
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+            } footer: {
+                SidebarTrashRow()
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+            }
         }
         .frame(width: appState.sidebarWidth)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -208,6 +224,8 @@ struct GlassSidebar: View {
 
     private func locateFolder(_ url: URL) {
         guard let plan = revealPlan(for: url) else { return }
+        // A collapsed section has no rows to scroll to; open the one holding the root.
+        navigation.expandSection(appState.sidebarVolumes.contains(where: { $0.id == plan.row.root }) ? .volumes : .locations)
         navigation.expandedPaths.formUnion(plan.ancestors)
         navigation.pendingReveal = plan.row
     }
@@ -274,9 +292,75 @@ enum SidebarMetrics {
     static let panelLeadingInset: CGFloat = 10
     /// Invisible resize strip between the panel and the gallery.
     static let resizeHandleWidth: CGFloat = 8
-    static let accessorySize: CGFloat = 22
+    static let accessorySize: CGFloat = 20
     /// Every sidebar row: tabs, pinned and location folders, the trash.
-    static let rowHeight: CGFloat = 32
+    static let rowHeight: CGFloat = 26
+    static let sectionHeaderHeight: CGFloat = 20
+    static let rowSpacing: CGFloat = 1
+    static let iconSide: CGFloat = 16
+    static let horizontalInset: CGFloat = 12
+    static let treeIndent: CGFloat = 16
+    /// How far into the parent's icon frame a guide rail drops from. Left of
+    /// center, so every rail stays well outside the rows' hover fills.
+    static let guideInset: CGFloat = 1
+    // Leading padding, icon and gap, both controls and their gaps, trailing padding.
+    static let folderChromeWidth: CGFloat = 8 + iconSide + 8 + 2 * (accessorySize + 2) + 6
+    static let minimumLabelWidth: CGFloat = 32
+    static let minimumFolderWidth = folderChromeWidth + minimumLabelWidth
+    static let scrollFadeHeight: CGFloat = 12
+}
+
+private struct SidebarScrollEdges: Equatable {
+    var top = false
+    var bottom = false
+}
+
+/// The scrolling list over the pinned footer. Content fades out under an edge
+/// only while some of it is hidden there; the footer's divider gives way to the
+/// bottom fade.
+private struct SidebarScrollArea<Content: View, Footer: View>: View {
+    @ViewBuilder var content: Content
+    @ViewBuilder var footer: Footer
+    @LightboxViewState private var edges = SidebarScrollEdges()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(spacing: 0) {
+            content
+                .onScrollGeometryChange(for: SidebarScrollEdges.self) { geometry in
+                    let above = geometry.contentOffset.y + geometry.contentInsets.top
+                    let below = geometry.contentSize.height + geometry.contentInsets.bottom
+                        - geometry.containerSize.height - geometry.contentOffset.y
+                    // More than the list's own padding, so blank space never fades.
+                    return SidebarScrollEdges(top: above > 6, bottom: below > 12)
+                } action: { _, new in
+                    edges = new
+                }
+                .mask {
+                    VStack(spacing: 0) {
+                        fade(edges.top, from: .top, to: .bottom)
+                        Color.black
+                        fade(edges.bottom, from: .bottom, to: .top)
+                    }
+                }
+
+            Divider()
+                .opacity(edges.bottom ? 0 : 0.2)
+                .padding(.horizontal, 12)
+                .animation(MotionTokens.ifAllowed(MotionTokens.feedback, reduceMotion: reduceMotion), value: edges)
+
+            footer
+        }
+    }
+
+    private func fade(_ isHidden: Bool, from edge: UnitPoint, to inner: UnitPoint) -> some View {
+        ZStack {
+            LinearGradient(colors: [.clear, .black], startPoint: edge, endPoint: inner)
+            Color.black.opacity(isHidden ? 0 : 1)
+        }
+        .frame(height: SidebarMetrics.scrollFadeHeight)
+        .animation(MotionTokens.ifAllowed(MotionTokens.feedback, reduceMotion: reduceMotion), value: isHidden)
+    }
 }
 
 struct SidebarSectionAccessory {
