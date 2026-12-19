@@ -24,10 +24,6 @@ struct FilterText {
         pick("Nothing matches these filters", "没有符合筛选条件的项目", "沒有符合篩選條件的項目",
              "フィルタに一致する項目がありません")
     }
-    func activeCount(_ count: Int) -> String {
-        pick("\(count) filter\(count == 1 ? "" : "s") on", "已启用 \(count) 项筛选", "已啟用 \(count) 項篩選",
-             "\(count) 件のフィルタ")
-    }
 
     var kind: String { pick("Kind", "种类", "種類", "種類") }
     var orientation: String { pick("Orientation", "方向", "方向", "向き") }

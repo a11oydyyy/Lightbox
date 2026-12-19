@@ -172,8 +172,8 @@ private final class SlowDirectoryCheck: @unchecked Sendable {
     header.frame = CGRect(x: 0, y: 0, width: 1100, height: 52)
     fixture.state.focusGoToFolder()
     header.refresh()
-    let editor = try #require(header.subviews.compactMap { $0 as? NSTextField }
-        .first { $0.isEditable && !$0.isHidden })
+    let editor = try #require(header.subviews.compactMap { $0 as? HeaderPathFieldView }
+        .first { !$0.isHidden }).textField
     editor.stringValue = fixture.slow.path
     #expect(header.control(editor, textView: NSTextView(),
                            doCommandBy: #selector(NSResponder.insertNewline(_:))))

@@ -226,3 +226,102 @@ private func headerDescendants(_ view: NSView) -> [NSView] {
         #expect(control.pathItems.allSatisfy { $0.image == nil })
     }
 }
+
+@MainActor
+private func headerFixture() throws -> (AppState, NativeNavigationBar, NSWindow) {
+    let state = makeTestAppState()
+    state.currentFolderURL = URL(fileURLWithPath: "/Volumes/Lightbox-Unmounted-Fixture/Photos/GR3X", isDirectory: true)
+    state.libraryLoadingStatus = nil
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 120), styleMask: [.titled],
+                          backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.alphaValue = 0
+    let header = NativeNavigationBar(appState: state)
+    header.frame = NSRect(x: 0, y: 0, width: 1128, height: 52)
+    window.contentView?.addSubview(header)
+    window.ignoresMouseEvents = true
+    // A popover only anchors in a window that is on screen.
+    window.orderFrontRegardless()
+    header.layoutSubtreeIfNeeded()
+    return (state, header, window)
+}
+
+@MainActor
+@Test func nativeHeaderPathEditorHugsItsTextOnTheTitleAxis() async throws {
+    let (state, header, window) = try headerFixture()
+    defer { window.close() }
+    let field = try #require(headerDescendants(header).compactMap { $0 as? HeaderPathFieldView }.first)
+    let title = try #require(headerDescendants(header).compactMap { $0 as? NSButton }.first { $0.title == "GR3X" })
+    #expect(field.isHidden)
+
+    state.focusGoToFolder()
+    header.refresh()
+    #expect(await waitForLightboxState {
+        field.alphaValue == 1 && abs(field.pill.midX - title.frame.midX) < 1 && field.pill.height == title.frame.height && field.pill.minY == title.frame.minY
+    })
+    let text = ceil((field.textField.stringValue as NSString).size(withAttributes: [.font: HeaderPathFieldView.font]).width)
+    #expect(field.textField.stringValue == state.currentFolderURL.path)
+    #expect(abs(field.pill.width - (text + 32)) < 1)
+    // Centered in the fill, and wide enough to hold the whole path.
+    let textFrame = field.convert(field.textField.frame, to: header)
+    #expect(abs(textFrame.midX - field.pill.midX) <= 0.5)
+    #expect(field.textField.frame.width >= text)
+    #expect(!field.textField.isBordered && !field.textField.drawsBackground)
+
+    // Typing grows the fill up to its cap, still centered.
+    field.textField.stringValue = String(repeating: "very-long-folder-name/", count: 20)
+    header.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field.textField))
+    header.layoutSubtreeIfNeeded()
+    #expect(await waitForLightboxState { field.pill.width == 560 })
+    #expect(abs(field.pill.midX - title.frame.midX) < 1)
+
+    NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+    header.layoutSubtreeIfNeeded()
+    #expect(await waitForLightboxState { field.isHidden })
+    #expect(!state.editingHeaderPath)
+}
+
+@MainActor
+@Test func nativeHeaderFilterButtonSitsLeftOfSearchAndShowsThePanel() async throws {
+    let (state, header, window) = try headerFixture()
+    defer { window.close() }
+    // Without NSApp running, a popover's closing animation stops the main run
+    // loop, which ends the test process.
+    header.filterPopover.animates = false
+    let text = FilterText(state.appLanguage)
+    let buttons = headerDescendants(header).compactMap { $0 as? HeaderIconButton }
+    let filter = try #require(buttons.first { $0.accessibilityLabel() == text.title })
+    let search = try #require(buttons.first { $0.accessibilityLabel() == state.localized(.search) })
+    #expect(filter.frame.maxX == search.frame.minX)
+    #expect(filter.frame.minY == search.frame.minY)
+
+    state.attributeFilter.orientation = .landscape
+    header.refresh()
+    #expect(filter.accessibilityLabel() == "\(text.title): \(text.chip(state.attributeFilter))")
+    #expect(filter.contentTintColor == NSColor(LightboxColorTokens.accent))
+
+    // The menu command drives the same popover through app state.
+    state.showsAttributeFilterPanel = true
+    header.refresh()
+    let popoverShown = { NSApp.windows.contains { $0.className.contains("Popover") && $0.isVisible } }
+    #expect(await waitForLightboxState(condition: popoverShown))
+    state.showsAttributeFilterPanel = false
+    header.refresh()
+    #expect(await waitForLightboxState { !popoverShown() })
+
+    // The button toggles it as well.
+    _ = filter.sendAction(filter.action, to: filter.target)
+    #expect(state.showsAttributeFilterPanel)
+    #expect(await waitForLightboxState(condition: popoverShown))
+    _ = filter.sendAction(filter.action, to: filter.target)
+    #expect(!state.showsAttributeFilterPanel)
+    #expect(await waitForLightboxState { !popoverShown() })
+
+    // Search opening moves it beside the field; the title stays clear of it.
+    state.focusSearch()
+    header.refresh()
+    let field = try #require(headerDescendants(header).compactMap { $0 as? NSSearchField }.first)
+    #expect(await waitForLightboxState { filter.frame.maxX <= field.frame.minX && field.frame.minX - filter.frame.maxX <= 4 })
+    let title = try #require(headerDescendants(header).compactMap { $0 as? NSButton }.first { $0.title == "GR3X" })
+    #expect(title.frame.maxX < filter.frame.minX)
+}

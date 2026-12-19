@@ -4,7 +4,6 @@ struct BottomScaleControl: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var tagFilterNamespace
-    @Namespace private var glassNamespace
     var maximumThumbnailWidth: CGFloat
 
     private var bottomShadowOpacity: Double {
@@ -25,9 +24,8 @@ struct BottomScaleControl: View {
                     .frame(height: 34)
                     .padding(.leading, 13)
                     .padding(.trailing, 9)
-                    .bottomControlGlass(Capsule(), id: "controls", in: glassNamespace)
+                    .bottomControlGlass(Capsule())
                     .shadow(color: .black.opacity(bottomShadowOpacity), radius: 8, y: 3)
-                    .overlay(alignment: filterDropletOnLeft ? .leading : .trailing) { filterDroplet }
 
                 if !appState.compareTrayAssets.isEmpty {
                     CompareTrayControl()
@@ -38,36 +36,6 @@ struct BottomScaleControl: View {
         .animation(MotionTokens.ifAllowed(MotionTokens.standard, reduceMotion: reduceMotion), value: appState.compareTrayAssets.map(\.id))
     }
 
-    /// Beside the compare tray, the droplet hangs off the other end.
-    private var filterDropletOnLeft: Bool { !appState.compareTrayAssets.isEmpty }
-
-    /// The filters that are on, in a glass droplet of their own beside the
-    /// bar. An overlay, outside the layout: the bar is centred, and a chip
-    /// inside it moved every control as it came and went. On macOS 26 the
-    /// droplet runs out of the bar's glass and back into it.
-    private var filterDroplet: some View {
-        let onLeft = filterDropletOnLeft
-        return ZStack {
-            if !appState.isViewingTrash, appState.attributeFilter.isActive {
-                AttributeFilterDroplet()
-                    .bottomControlGlass(Capsule(), id: "filters", in: glassNamespace)
-                    .shadow(color: .black.opacity(bottomShadowOpacity), radius: 8, y: 3)
-                    .transition(Self.dropletTransition(fromTrailing: !onLeft))
-            }
-        }
-        .fixedSize()
-        .alignmentGuide(onLeft ? .leading : .trailing) { d in onLeft ? d[.trailing] + 8 : d[.leading] - 8 }
-        .animation(MotionTokens.ifAllowed(MotionTokens.standard, reduceMotion: reduceMotion), value: appState.attributeFilter)
-    }
-
-    private static func dropletTransition(fromTrailing: Bool) -> AnyTransition {
-        if #available(macOS 26.0, *) {
-            // The glass morph carries the shape; the label only fades.
-            return .opacity
-        }
-        return .opacity.combined(with: .scale(scale: 0.6, anchor: fromTrailing ? .leading : .trailing))
-    }
-
     // Inside the capsule, colors are the hierarchical styles, not the fixed
     // tokens: macOS 26 glass turns dark over dark photos even in light mode,
     // and only these follow it, so icons stay legible on either.
@@ -76,6 +44,10 @@ struct BottomScaleControl: View {
             .fill(.quaternary)
             .frame(width: 1, height: 16)
             .padding(.horizontal, 1)
+    }
+
+    private var showsSubfolderScope: Bool {
+        appState.galleryViewMode == .grid && !appState.isViewingTrash
     }
 
     private var mainControlsRow: some View {
@@ -98,18 +70,15 @@ struct BottomScaleControl: View {
                 }
             }
 
-            // What is shown and in what order: subfolders (grid only; the list
-            // shows one folder) and the current sort. Nothing here changes
-            // width with its state, so the centred bar never moves under the
-            // pointer; filters that are on sit outside it (`filterDroplet`).
-            divider
+            // What is shown: subfolders (grid only; the list shows one folder)
+            // and tag filters. Sort & Filter lives in the header.
+            if showsSubfolderScope || !appState.libraryColorTags.isEmpty {
+                divider
+            }
 
-            HStack(spacing: 4) {
-                if appState.galleryViewMode == .grid, !appState.isViewingTrash {
-                    SubfolderScopeButton()
-                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                }
-                SortFilterButton()
+            if showsSubfolderScope {
+                SubfolderScopeButton()
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
 
             if !appState.libraryColorTags.isEmpty {
@@ -240,99 +209,6 @@ private struct ColumnStepDotStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.82 : 1)
             .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
-    }
-}
-
-/// The current sort, as Lightroom and Photos name what they show: the field
-/// and its direction. Opens Sort & Filter (the sort order, then kind,
-/// orientation, long edge, date added, file size and Camera Raw, then Show
-/// Other Files) in a popover.
-private struct SortFilterButton: View {
-    @EnvironmentObject private var appState: AppState
-
-    var body: some View {
-        let text = FilterText(appState.appLanguage)
-        let field = appState.sortFieldTitle(appState.sortField)
-        Button {
-            appState.showsAttributeFilterPanel.toggle()
-        } label: {
-            // As wide as the longest field, so a new sort never moves the bar
-            // (or the open popover's arrow).
-            ZStack {
-                ForEach(GallerySortField.allCases, id: \.self) { option in
-                    label(appState.sortFieldTitle(option)).hidden()
-                }
-                label(field)
-            }
-            // As dark as the slider's dots: secondary text reads lighter in glass.
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 10)
-            .frame(height: 24)
-            .contentShape(Capsule(style: .continuous))
-        }
-        .buttonStyle(LightboxButtonHoverStyle(shape: Capsule(style: .continuous)))
-        .help(text.title)
-        .accessibilityLabel(text.title)
-        .accessibilityValue("\(field), \(appState.sortDirectionTitle)")
-        .popover(isPresented: $appState.showsAttributeFilterPanel, arrowEdge: .top) {
-            AttributeFilterPanel()
-                .environmentObject(appState)
-        }
-    }
-
-    private func label(_ field: String) -> some View {
-        // The sort and its direction alone; hover shows it is a button.
-        HStack(spacing: 4) {
-            Text(field)
-                .font(.system(size: 11.5, weight: .medium))
-                .lineLimit(1)
-                .fixedSize()
-            Image(systemName: appState.sortDirectionIcon)
-                .font(.system(size: 9.5, weight: .semibold))
-        }
-    }
-}
-
-/// The filters that are on: the choice itself for a single filter, a count
-/// for more. Clicking it opens Sort & Filter; its × clears. On its own glass
-/// (`BottomScaleControl.filterDroplet`).
-private struct AttributeFilterDroplet: View {
-    @EnvironmentObject private var appState: AppState
-
-    var body: some View {
-        let text = FilterText(appState.appLanguage)
-        let filter = appState.attributeFilter
-        HStack(spacing: 0) {
-            Button {
-                appState.showsAttributeFilterPanel.toggle()
-            } label: {
-                Text(text.chip(filter))
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.leading, 12)
-                    .padding(.trailing, 3)
-                    .frame(height: 28)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(text.activeCount(filter.activeCount))
-            .accessibilityLabel(text.chip(filter))
-
-            Button {
-                appState.attributeFilter = GalleryAttributeFilter()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .bold))
-                    .frame(width: 18, height: 18)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(LightboxButtonHoverStyle(shape: Circle()))
-            .padding(.trailing, 5)
-            .help(text.clear)
-            .accessibilityLabel(text.clear)
-        }
-        .foregroundStyle(.primary)
     }
 }
 
@@ -514,10 +390,8 @@ final class ThumbnailScaleUpdates {
 }
 
 extension View {
-    /// `id` names the glass so that, on macOS 26, shapes coming and going in
-    /// the same `GlassGroup` run out of and back into it.
-    func bottomControlGlass<S: Shape>(_ shape: S, id: String? = nil, in namespace: Namespace.ID? = nil) -> some View {
-        modifier(BottomControlGlassModifier(shape: shape, id: id, namespace: namespace))
+    func bottomControlGlass<S: Shape>(_ shape: S) -> some View {
+        modifier(BottomControlGlassModifier(shape: shape))
     }
 
     /// A selected icon in the bar is filled and drawn in primary (black over
@@ -535,8 +409,6 @@ private struct BottomControlGlassModifier<S: Shape>: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
 
     var shape: S
-    var id: String?
-    var namespace: Namespace.ID?
 
     func body(content: Content) -> some View {
         let materialOpacity = GlassTokens.floatingCapsuleMaterialOpacity(glassOpacity)
@@ -547,12 +419,7 @@ private struct BottomControlGlassModifier<S: Shape>: ViewModifier {
             // System glass tinted with the canvas: it keeps the glass edge and
             // depth, while vivid photos behind the bar only tint it instead of
             // showing through the labels.
-            let glass = content.glassEffect(.regular.tint(LightboxColorTokens.canvas.opacity(GlassTokens.floatingCapsuleTintOpacity)), in: shape)
-            if let id, let namespace {
-                glass.glassEffectID(id, in: namespace)
-            } else {
-                glass
-            }
+            content.glassEffect(.regular.tint(LightboxColorTokens.canvas.opacity(GlassTokens.floatingCapsuleTintOpacity)), in: shape)
         } else {
             content
                 .background {

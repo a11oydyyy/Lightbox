@@ -99,6 +99,11 @@ private func writeImage(_ url: URL, width: Int, height: Int, hue: CGFloat) throw
         window.appearance = NSAppearance(named: appearance)
         let mode = appearance == .aqua ? "light" : "dark"
         for scene in scenes {
+            // Resigning key closes the header's inline editors.
+            if !["searchselect", "selectmore"].contains(scene) {
+                NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+            }
+            if scene != "filter" { state.attributeFilter = GalleryAttributeFilter() }
             if !["searchselect", "selectmore"].contains(scene) { state.clearSelection() }
             if scene != "preview" { state.closePreview() }
             switch scene {
@@ -140,6 +145,11 @@ private func writeImage(_ url: URL, width: Int, height: Int, hue: CGFloat) throw
                 state.selectedAssetIDs = Set(state.activeAssets.prefix(2).map(\.id))
             case "clearsearch":
                 state.searchText = ""
+            case "path":
+                state.focusGoToFolder()
+                try await Task.sleep(for: .milliseconds(400))
+            case "filter":
+                state.attributeFilter.orientation = .landscape
             case "empty":
                 state.openSidebarFolder(library.appendingPathComponent("京都"))
             case "home":

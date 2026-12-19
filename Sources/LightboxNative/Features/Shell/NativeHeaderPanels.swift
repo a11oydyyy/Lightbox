@@ -341,7 +341,7 @@ private struct TopBarGlassModifier<S: Shape>: ViewModifier {
 /// Existing secondary controls keep their data and behavior while their anchors
 /// and main navigation move into AppKit.
 struct NativeHeaderPanel: View {
-    enum Kind { case sort, selection, transfer }
+    enum Kind { case sort, filter, selection, transfer }
     @ObservedObject var appState: AppState
     /// Transfer progress publishes here rather than on `appState`.
     @ObservedObject private var activity: BackgroundActivityState
@@ -359,6 +359,7 @@ struct NativeHeaderPanel: View {
         Group {
             switch kind {
             case .sort: SortPopover(close: close)
+            case .filter: AttributeFilterPanel()
             case .selection: HeaderSelectionBar(selection: appState.selection)
             case .transfer:
                 if appState.showsTransferProgress, let progress = appState.fileTransferProgress { FileTransferControl(progress: progress) }

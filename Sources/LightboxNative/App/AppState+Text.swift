@@ -63,13 +63,4 @@ extension AppState {
             localized(.sortDescending)
         }
     }
-
-    var sortDirectionIcon: String {
-        switch sortDirection {
-        case .ascending:
-            "arrow.up"
-        case .descending:
-            "arrow.down"
-        }
-    }
 }

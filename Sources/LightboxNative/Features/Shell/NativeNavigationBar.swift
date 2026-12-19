@@ -4,12 +4,17 @@ import SwiftUI
 
 /// All primary header hit targets live in the same AppKit titlebar accessory view.
 @MainActor
-final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValidation, NSGestureRecognizerDelegate {
+final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValidation, NSGestureRecognizerDelegate, NSPopoverDelegate {
     private let appState: AppState
     private let back = HeaderIconButton()
     private let forward = HeaderIconButton()
     private let up = HeaderIconButton()
     private let search = HeaderIconButton()
+    private let filterButton = HeaderIconButton()
+    let filterPopover = NSPopover()
+    /// The click that already closed the popover, so it doesn't reopen it.
+    private var filterClosingClick: Int?
+    private var shownFilterSymbol = "line.3.horizontal.decrease"
     private let titleButton = HeaderIconButton()
     private lazy var locationDoubleClick = NSClickGestureRecognizer(target: self, action: #selector(zoomLocation))
     private let activity = NSView()
@@ -20,7 +25,8 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
     private var isFadingActivity = false
     private var activityTransitionGeneration = 0
     private let ancestors = BreadcrumbPathControl()
-    private let editor = NSTextField()
+    private let pathField = HeaderPathFieldView()
+    private var editor: NSTextField { pathField.textField }
     private let searchField = NSSearchField()
     private let selectionHost: NSHostingView<NativeHeaderPanel>
     private let transferHost: NSHostingView<NativeHeaderPanel>
@@ -69,7 +75,8 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
             (back, "chevron.left", #selector(goBack)),
             (forward, "chevron.right", #selector(goForward)),
             (up, "chevron.up", #selector(goUp)),
-            (search, "magnifyingglass", #selector(showSearch))
+            (search, "magnifyingglass", #selector(showSearch)),
+            (filterButton, "line.3.horizontal.decrease", #selector(toggleFilterPanel))
         ] {
             button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: LightboxControlMetrics.iconSize, weight: .regular))
@@ -113,11 +120,11 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         ancestors.target = self
         ancestors.action = #selector(openAncestor)
         locationSlot.addSubview(ancestors)
-        editor.focusRingType = .none
         editor.delegate = self
-        editor.font = .systemFont(ofSize: 12)
-        editor.isHidden = true
-        addSubview(editor)
+        pathField.isHidden = true
+        addSubview(pathField)
+        filterPopover.behavior = .transient
+        filterPopover.delegate = self
         searchField.focusRingType = .none
         searchField.delegate = self
         searchField.font = .systemFont(ofSize: 12)
@@ -142,20 +149,32 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
         guard let window else {
             if editingPath { editingPath = false }
+            filterPopover.close()
             return
         }
         NotificationCenter.default.addObserver(self, selector: #selector(closeHeaderEditors), name: NSWindow.didResignKeyNotification, object: window)
         outsideClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             guard let self else { return event }
-            if self.editingPath && (event.window !== self.window || !self.editor.bounds.contains(self.editor.convert(event.locationInWindow, from: nil))) {
+            if self.editingPath && !self.isEventInPathField(event) {
                 self.cancelPathEditing()
             }
-            if self.searching && (event.window !== self.window || !self.searchField.bounds.contains(self.searchField.convert(event.locationInWindow, from: nil))) {
+            // Filtering keeps the search open: closing it would move the
+            // filter button out from under the pointer and its popover.
+            if self.searching && !self.isEvent(event, in: self.searchField) && !self.isEvent(event, in: self.filterButton)
+                && !(self.filterPopover.isShown && event.window !== self.window) {
                 self.closeSearch()
             }
             if self.showHeaderContextMenu(for: event) { return nil }
             return event
         }
+    }
+
+    private func isEvent(_ event: NSEvent, in view: NSView) -> Bool {
+        event.window === window && view.bounds.contains(view.convert(event.locationInWindow, from: nil))
+    }
+
+    private func isEventInPathField(_ event: NSEvent) -> Bool {
+        event.window === window && pathField.pill.contains(convert(event.locationInWindow, from: nil))
     }
 
     // 原生標題列與下方拖曳區共用相同的右鍵選單。
@@ -168,7 +187,7 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         // Leave the native window controls and sidebar toggle to AppKit.
         guard topInset >= 0, topInset < LightboxControlMetrics.headerHeight,
               screenPoint.x - window.frame.minX >= 152 else { return false }
-        if editingPath && editor.bounds.contains(editor.convert(event.locationInWindow, from: nil)) { return false }
+        if editingPath && isEventInPathField(event) { return false }
         if searching && searchField.bounds.contains(searchField.convert(event.locationInWindow, from: nil)) { return false }
         guard let menu = titleButton.menu else { return false }
         NSMenu.popUpContextMenu(menu, with: event, for: self)
@@ -197,7 +216,55 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
 
     @objc private func closeHeaderEditors() {
         cancelPathEditing()
-        closeSearch()
+        // The filter popover takes key while it is used; the search stays.
+        if !filterPopover.isShown { closeSearch() }
+    }
+
+    @objc private func toggleFilterPanel() {
+        if let event = NSApp.currentEvent, event.type == .leftMouseUp, event.eventNumber == filterClosingClick {
+            filterClosingClick = nil
+            return
+        }
+        filterClosingClick = nil
+        appState.showsAttributeFilterPanel.toggle()
+        syncFilterPopover()
+    }
+
+    /// `showsAttributeFilterPanel` drives the popover, so the menu command
+    /// (⌥⌘F) and the button open and close the same one.
+    private func syncFilterPopover() {
+        let wanted = appState.showsAttributeFilterPanel && window != nil
+            && !appState.isShowingStartPage && appState.isOverlayChromeVisible
+        guard wanted else {
+            if filterPopover.isShown { filterPopover.close() }
+            if appState.showsAttributeFilterPanel && window != nil { appState.showsAttributeFilterPanel = false }
+            return
+        }
+        guard !filterPopover.isShown else { return }
+        layoutSubtreeIfNeeded()
+        let content = NSHostingController(rootView: NativeHeaderPanel(appState: appState, kind: .filter))
+        content.sizingOptions = .preferredContentSize
+        filterPopover.contentViewController = content
+        filterPopover.show(relativeTo: filterButton.bounds, of: filterButton, preferredEdge: .maxY)
+    }
+
+    private var isClickOnFilterButton: Bool {
+        guard let event = NSApp.currentEvent, event.type == .leftMouseDown else { return false }
+        return isEvent(event, in: filterButton)
+    }
+
+    // A click on the button closes the popover through the button's own action.
+    func popoverShouldClose(_ popover: NSPopover) -> Bool { !isClickOnFilterButton }
+
+    func popoverWillClose(_ notification: Notification) {
+        if isClickOnFilterButton { filterClosingClick = NSApp.currentEvent?.eventNumber }
+        // At the start of the close, so a request made while it fades reopens.
+        if appState.showsAttributeFilterPanel { appState.showsAttributeFilterPanel = false }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        filterPopover.contentViewController = nil
+        if appState.showsAttributeFilterPanel { syncFilterPopover() }
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
@@ -336,6 +403,21 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         }
         search.contentTintColor = appState.searchText.isEmpty ? .secondaryLabelColor : NSColor(LightboxColorTokens.accent)
         search.toolTip = appState.searchText.isEmpty ? appState.localized(.search) : "\(appState.localized(.search)): \(appState.searchText)"
+        // As search: a filled, accented symbol while filters are on.
+        let filtering = appState.attributeFilter.isActive && !appState.isViewingTrash
+        let filterSymbol = filtering ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease"
+        if filterSymbol != shownFilterSymbol {
+            shownFilterSymbol = filterSymbol
+            filterButton.image = NSImage(systemSymbolName: filterSymbol, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: LightboxControlMetrics.iconSize, weight: .regular))
+        }
+        filterButton.contentTintColor = filtering ? NSColor(LightboxColorTokens.accent) : .secondaryLabelColor
+        let filterText = FilterText(appState.appLanguage)
+        label(filterButton, filtering ? "\(filterText.title): \(filterText.chip(appState.attributeFilter))" : filterText.title)
+        // Not from inside this pass: SwiftUI calls it during view updates.
+        if filterPopover.isShown != appState.showsAttributeFilterPanel {
+            DispatchQueue.main.async { [weak self] in self?.syncFilterPopover() }
+        }
         if lastSearchGeneration != appState.searchFocusGeneration {
             lastSearchGeneration = appState.searchFocusGeneration
             showSearch()
@@ -449,19 +531,22 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         }
         // Match the trailing icon center to the 26-point top inset.
         let right = bounds.width - 8 - (hasTransfer ? 44 : 0)
-        // Sorting lives with the filters in the bottom bar.
         place(search, at: NSRect(x: right - 34, y: 6, width: 32, height: 32), animated: animated)
         let center = (windowWidth + galleryInset) / 2 - origin
-        let searchWidth = min(200, max(120, right - center - 80))
+        let searchWidth = min(200, max(120, right - center - 114))
         place(searchField, at: NSRect(x: right - searchWidth - 4, y: 8, width: searchWidth, height: 28), animated: animated)
+        // Filter stays directly left of the search button or the open field.
+        let filterX = (searching ? right - searchWidth - 4 : right - 34) - 32
+        place(filterButton, at: NSRect(x: filterX, y: 6, width: LightboxControlMetrics.iconButtonSize, height: LightboxControlMetrics.iconButtonSize), animated: animated)
         let leftEdge = leading + 108
-        let rightEdge = right - (searching ? searchWidth + 16 : 46)
+        let rightEdge = filterX - 12
         let halfWidth = max(20, min(center - leftEdge, rightEdge - center))
         let location = NSRect(x: center - halfWidth, y: 0, width: halfWidth * 2, height: 44)
         let titleWidth = min(location.width, ceil((titleButton.title as NSString).size(withAttributes: [
             .font: titleButton.font ?? NSFont.systemFont(ofSize: 14, weight: .semibold)
         ]).width) + 20)
-        place(titleButton, at: NSRect(x: center - titleWidth / 2, y: ancestors.pathItems.isEmpty ? 10 : 0, width: titleWidth, height: 23), animated: animated)
+        let titleFrame = NSRect(x: center - titleWidth / 2, y: ancestors.pathItems.isEmpty ? 10 : 0, width: titleWidth, height: 23)
+        place(titleButton, at: titleFrame, animated: animated)
         // Give progress its full text width instead of the symmetric title limit.
         let available = max(0, rightEdge - leftEdge)
         let buttonWidth = noticeButton.isHidden ? 0 : min(available, ceil(noticeButton.intrinsicContentSize.width) + 12)
@@ -479,7 +564,13 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         if fittingStart != shownCrumbStart { showCrumbs(from: fittingStart) }
         let ancestorWidth = min(location.width, ancestors.pathItems.reduce(CGFloat(0)) { $0 + Self.crumbWidth($1.title) })
         place(ancestors, at: NSRect(x: center - ancestorWidth / 2, y: 23, width: ancestorWidth, height: 19), animated: animated)
-        place(editor, at: NSRect(x: location.minX, y: 8, width: location.width, height: 28), animated: animated)
+        // The path editor hugs its text, centered on the title's axis. The
+        // field itself keeps the widest width, so only the fill around it grows.
+        let editorMax = min(location.width, 560)
+        let editorText = editor.currentEditor()?.string ?? editor.stringValue
+        let textWidth = (editorText as NSString).size(withAttributes: [.font: HeaderPathFieldView.font]).width
+        let editorWidth = min(editorMax, max(titleWidth, ceil(textWidth) + 32))
+        pathField.textWidth = max(0, editorMax - 20)
         titleButton.isHidden = lastActivityVisible == true && !isFadingActivity
         activity.isHidden = lastActivityVisible != true && !isFadingActivity
         ancestors.isHidden = ancestors.pathItems.isEmpty
@@ -496,12 +587,52 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
             && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         hasLaidOutControls = true
         setPresented(locationSlot, !selecting && !editingPath, animated: fades)
-        setPresented(editor, !selecting && editingPath, animated: fades)
+        layoutPathField(collapsed: titleFrame, expanded: NSRect(x: center - editorWidth / 2, y: titleFrame.minY, width: editorWidth, height: titleFrame.height),
+                        presented: !selecting && editingPath, animated: fades)
         setPresented(selectionHost, selecting, animated: fades)
         setPresented(search, !searching && !appState.isShowingStartPage, animated: fades)
         setPresented(searchField, searching, animated: fades)
+        setPresented(filterButton, !appState.isShowingStartPage, animated: fades)
         transferHost.isHidden = !hasTransfer
         place(transferHost, at: NSRect(x: bounds.width - 42, y: 4, width: 40, height: 36), animated: animated)
+    }
+
+    /// Opens the path editor out of the title's own frame and folds it back
+    /// into it, while it crossfades with the title.
+    private func layoutPathField(collapsed: NSRect, expanded: NSRect, presented: Bool, animated: Bool) {
+        let collapsed = collapsed.offsetBy(dx: 0, dy: 4)
+        let expanded = expanded.offsetBy(dx: 0, dy: 4)
+        if pathField.isPresented == presented {
+            // Typing and window resizes while open.
+            if presented && pathField.pill != expanded { pathField.setPill(expanded, animated: false) }
+            return
+        }
+        pathField.isPresented = presented
+        guard animated else {
+            if presented { pathField.setPill(expanded, animated: false) }
+            pathField.alphaValue = 1
+            pathField.isHidden = !presented
+            return
+        }
+        if presented && pathField.isHidden {
+            pathField.setPill(collapsed, animated: false)
+            pathField.alphaValue = 0
+            pathField.isHidden = false
+        }
+        if presented { pathField.setPill(expanded, animated: true) }
+        // The closing text stays put while the fill folds up around the title.
+        else { pathField.setPill(collapsed, animated: true, movesText: false) }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = MotionTokens.headerSwapDurationSeconds
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            pathField.animator().alphaValue = presented ? 1 : 0
+        } completionHandler: { [weak self] in
+            Task { @MainActor in
+                guard let field = self?.pathField, !field.isPresented else { return }
+                field.isHidden = true
+                field.alphaValue = 1
+            }
+        }
     }
 
     /// Crossfades a header element in or out. The view stays in the hierarchy
@@ -624,6 +755,7 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
     func controlTextDidChange(_ notification: Notification) {
         if notification.object as? NSTextField === searchField { appState.searchText = searchField.stringValue }
         if notification.object as? NSTextField === editor {
+            needsLayout = true
             pathSubmissionTask?.cancel()
             appState.cancelPendingFolderPath()
             editor.textColor = .labelColor
@@ -658,7 +790,7 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
                 } else if opened == .unavailable {
                     self.editor.textColor = .systemRed
                     self.editor.toolTip = state.localized(.folderUnavailable)
-                    self.editor.lightboxNudge()
+                    self.pathField.lightboxNudge()
                     InlineNotice.announce(state.localized(.folderUnavailable))
                 }
                 self.needsLayout = true
@@ -667,6 +799,100 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         }
         return false
     }
+}
+
+/// The inline path editor: centered text on a soft rounded fill, the header
+/// buttons' hover color, with no bezel. A mask cuts the visible `pill` out of
+/// the view and morphs with Core Animation, so the field being edited is never
+/// resized or moved mid-animation.
+final class HeaderPathFieldView: NSView {
+    static let font = NSFont.systemFont(ofSize: 13)
+    let textField = NSTextField()
+    var isPresented = false
+    /// The visible fill, in the superview's coordinates.
+    private(set) var pill = NSRect.zero
+    private var textCenter = NSPoint.zero
+    private let pillMask = CALayer()
+    /// The text field's own width, independent of the pill's.
+    var textWidth: CGFloat = 0 {
+        didSet { if textWidth != oldValue { placeText() } }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        clipsToBounds = true
+        pillMask.backgroundColor = NSColor.black.cgColor
+        pillMask.cornerRadius = LightboxControlMetrics.cornerRadius
+        pillMask.cornerCurve = .continuous
+        layer?.mask = pillMask
+        textField.isBordered = false
+        textField.isBezeled = false
+        textField.drawsBackground = false
+        textField.focusRingType = .none
+        textField.font = Self.font
+        textField.textColor = .labelColor
+        textField.alignment = .center
+        textField.usesSingleLineMode = true
+        textField.cell?.wraps = false
+        textField.cell?.isScrollable = true
+        addSubview(textField)
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        layer?.backgroundColor = NSColor(LightboxColorTokens.primaryText)
+            .withAlphaComponent(LightboxControlMetrics.hoverOpacity).cgColor
+    }
+
+    /// Moves the fill to `rect`. The view covers both ends of a morph.
+    func setPill(_ rect: NSRect, animated: Bool, movesText: Bool = true) {
+        // Mid-morph, carry on from what is on screen. Otherwise the model:
+        // the presentation layer still holds the last committed frame.
+        let shown = (pillMask.animation(forKey: "morph") == nil ? pillMask : pillMask.presentation() ?? pillMask).frame
+        let visible = shown.offsetBy(dx: frame.minX, dy: frame.minY)
+        let cover = animated ? rect.union(visible) : rect
+        pill = rect
+        if movesText { textCenter = NSPoint(x: rect.midX, y: rect.midY) }
+        frame = cover
+        placeText()
+        let target = rect.offsetBy(dx: -cover.minX, dy: -cover.minY)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pillMask.removeAllAnimations()
+        pillMask.frame = target
+        CATransaction.commit()
+        guard animated else { return }
+        let start = visible.offsetBy(dx: -cover.minX, dy: -cover.minY)
+        let position = CABasicAnimation(keyPath: "position")
+        position.fromValue = NSValue(point: NSPoint(x: start.midX, y: start.midY))
+        let size = CABasicAnimation(keyPath: "bounds.size")
+        size.fromValue = NSValue(size: start.size)
+        let morph = CAAnimationGroup()
+        morph.duration = MotionTokens.headerSwapDurationSeconds
+        position.duration = morph.duration
+        size.duration = morph.duration
+        morph.animations = [position, size]
+        morph.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        pillMask.add(morph, forKey: "morph")
+    }
+
+    private func placeText() {
+        let height = ceil(textField.intrinsicContentSize.height)
+        let target = NSRect(x: ((textCenter.x - textWidth / 2 - frame.minX) * 2).rounded() / 2,
+                            y: (textCenter.y - height / 2 - frame.minY).rounded(), width: textWidth, height: height)
+        if textField.frame != target { textField.frame = target }
+    }
+
+    // A closing field no longer takes clicks from the title fading in under it.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        isPresented && pill.contains(point) ? super.hitTest(point) : nil
+    }
+
+    // Clicks on the fill's margins stay in the field.
+    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(textField) }
 }
 
 /// Keep AppKit's path navigation while adding feedback only to ancestor text.
