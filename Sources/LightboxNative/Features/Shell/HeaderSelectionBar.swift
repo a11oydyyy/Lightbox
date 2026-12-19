@@ -11,17 +11,27 @@ struct HeaderSelectionBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 10) {
-            Text(appState.selectedCountText(appState.selectedAssetCount))
+        ViewThatFits(in: .horizontal) {
+            controls(compact: false)
+            controls(compact: true)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func controls(compact: Bool) -> some View {
+        let count = appState.selectedCountText(appState.selectedAssetCount)
+        return HStack(spacing: compact ? 5 : 10) {
+            Text(compact ? String(appState.selectedAssetCount) : count)
+                .accessibilityLabel(count)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(LightboxColorTokens.primaryText)
                 .monospacedDigit()
                 .lightboxNumericTextTransition(value: Double(appState.selectedAssetCount))
                 .animation(MotionTokens.ifAllowed(MotionTokens.quick, reduceMotion: reduceMotion), value: appState.selectedAssetCount)
 
-            divider
+            if !compact { divider }
 
-            HStack(spacing: MacTagDotMetrics.selectionSpacing) {
+            HStack(spacing: compact ? 1 : MacTagDotMetrics.selectionSpacing) {
                 ForEach(MacColorTag.all) { tag in
                     SelectionTagButton(tag: tag, coverage: appState.selectedAssetTagCoverage(for: tag.name)) {
                         withAnimation(MotionTokens.ifAllowed(MotionTokens.quick, reduceMotion: reduceMotion)) {
@@ -32,16 +42,17 @@ struct HeaderSelectionBar: View {
             }
             .frame(height: MacTagDotMetrics.selectionHeight)
 
-            divider
+            if !compact { divider }
 
             HStack(spacing: 2) {
-                actionButton(appState.localized(.compare)) { appState.showComparisonFromSelection() }
-                    .disabled(!appState.canCompareSelection)
-                actionButton(appState.localized(.clear)) { appState.clearSelection() }
+                actionButton(appState.localized(.compare), symbol: compact ? "rectangle.split.2x1" : nil) {
+                    appState.showComparisonFromSelection()
+                }
+                .disabled(!appState.canCompareSelection)
+                actionButton(appState.localized(.clear), symbol: compact ? "xmark" : nil) { appState.clearSelection() }
             }
         }
         .fixedSize()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var divider: some View {
@@ -50,17 +61,23 @@ struct HeaderSelectionBar: View {
             .frame(width: 1, height: 16)
     }
 
-    private func actionButton(_ title: String, action: @escaping () -> Void) -> some View {
+    private func actionButton(_ title: String, symbol: String?, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(LightboxColorTokens.secondaryText)
-                .lineLimit(1)
-                .padding(.horizontal, 9)
-                .frame(height: 24)
-                .contentShape(Capsule())
+            Group {
+                if let symbol {
+                    Image(systemName: symbol).frame(width: 24)
+                } else {
+                    Text(title).lineLimit(1).padding(.horizontal, 9)
+                }
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(LightboxColorTokens.secondaryText)
+            .frame(height: 24)
+            .contentShape(Capsule())
         }
         .buttonStyle(LightboxButtonHoverStyle(shape: Capsule()))
+        .accessibilityLabel(title)
+        .help(title)
     }
 }
 

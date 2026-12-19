@@ -5,6 +5,10 @@ import UniformTypeIdentifiers
 
 // Locations, sources, folders, the sidebar, pins and the path bar.
 extension AppState {
+    var canShowAttributeFilterPanel: Bool {
+        !isShowingStartPage && isOverlayChromeVisible
+    }
+
     func focusSearch() {
         guard !isShowingStartPage else { return }
         galleryKeyboardFocusID = nil

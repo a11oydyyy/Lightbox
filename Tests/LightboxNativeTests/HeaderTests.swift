@@ -1,6 +1,7 @@
 import Testing
 import Combine
 import AppKit
+import SwiftUI
 import CoreGraphics
 import Darwin
 import Foundation
@@ -230,6 +231,8 @@ private func headerDescendants(_ view: NSView) -> [NSView] {
 @MainActor
 private func headerFixture() throws -> (AppState, NativeNavigationBar, NSWindow) {
     let state = makeTestAppState()
+    // 啟動時的掃描不能覆蓋測試指定的資料夾與選取項目。
+    state.libraryLoadTask?.cancel()
     state.currentFolderURL = URL(fileURLWithPath: "/Volumes/Lightbox-Unmounted-Fixture/Photos/GR3X", isDirectory: true)
     state.libraryLoadingStatus = nil
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 120), styleMask: [.titled],
@@ -237,7 +240,7 @@ private func headerFixture() throws -> (AppState, NativeNavigationBar, NSWindow)
     window.isReleasedWhenClosed = false
     window.alphaValue = 0
     let header = NativeNavigationBar(appState: state)
-    header.frame = NSRect(x: 0, y: 0, width: 1128, height: 52)
+    header.frame = NSRect(x: 152, y: 0, width: 1128, height: 52)
     window.contentView?.addSubview(header)
     window.ignoresMouseEvents = true
     // A popover only anchors in a window that is on screen.
@@ -303,7 +306,7 @@ private func headerFixture() throws -> (AppState, NativeNavigationBar, NSWindow)
     // The menu command drives the same popover through app state.
     state.showsAttributeFilterPanel = true
     header.refresh()
-    let popoverShown = { NSApp.windows.contains { $0.className.contains("Popover") && $0.isVisible } }
+    let popoverShown = { header.filterPopover.isShown }
     #expect(await waitForLightboxState(condition: popoverShown))
     state.showsAttributeFilterPanel = false
     header.refresh()
@@ -324,4 +327,56 @@ private func headerFixture() throws -> (AppState, NativeNavigationBar, NSWindow)
     #expect(await waitForLightboxState { filter.frame.maxX <= field.frame.minX && field.frame.minX - filter.frame.maxX <= 4 })
     let title = try #require(headerDescendants(header).compactMap { $0 as? NSButton }.first { $0.title == "GR3X" })
     #expect(title.frame.maxX < filter.frame.minX)
+}
+
+@MainActor
+@Test func nativeHeaderClosesFilterWhenComparisonHidesTheHeader() async throws {
+    let (state, header, window) = try headerFixture()
+    defer { window.close() }
+    header.filterPopover.animates = false
+    state.assets = ["a", "b"].map { previewRouteAsset(id: $0, name: $0 + ".jpg", addedAt: 0) }
+    state.selectedAssetIDs = ["a", "b"]
+    state.showsAttributeFilterPanel = true
+    header.refresh()
+    try #require(await waitForLightboxState { header.filterPopover.isShown })
+
+    state.showComparisonFromSelection()
+    header.refresh()
+    try #require(state.isComparing)
+    #expect(!state.canShowAttributeFilterPanel)
+    #expect(await waitForLightboxState(timeout: .seconds(2)) {
+        !header.filterPopover.isShown && !state.showsAttributeFilterPanel
+    })
+    state.closeComparison()
+    header.refresh()
+    #expect(state.canShowAttributeFilterPanel)
+    #expect(state.selectedAssetIDs == ["a", "b"])
+}
+
+@MainActor
+@Test func nativeHeaderFitsSelectionBesideSearchAtMinimumWindowWidth() async throws {
+    let (state, header, window) = try headerFixture()
+    defer { window.close() }
+    window.setContentSize(NSSize(width: 980, height: 680))
+    header.frame = NSRect(x: 152, y: 610, width: 828, height: 52)
+    state.sidebarCollapsed = false
+    state.sidebarWidth = LightboxSettingsStore.sidebarWidthRange.upperBound
+    state.focusSearch()
+    header.refresh()
+    let search = try #require(header.subviews.compactMap { $0 as? NSSearchField }.first)
+    let filter = try #require(header.subviews.compactMap { $0 as? HeaderIconButton }
+        .first { $0.accessibilityLabel() == FilterText(state.appLanguage).title })
+    let panel = try #require(header.subviews.compactMap { $0 as? NSHostingView<NativeHeaderPanel> }
+        .first { $0.rootView.kind == .selection })
+    try #require(await waitForLightboxState { filter.frame.maxX == search.frame.minX && !search.isHidden })
+    let searchFrame = search.frame
+    state.selectedAssetIDs = ["a", "b"]
+    header.refresh()
+    header.layoutSubtreeIfNeeded()
+    try #require(await waitForLightboxState { !panel.isHidden && panel.alphaValue == 1 })
+    let minimum = NSHostingController(rootView: panel.rootView).sizeThatFits(in: NSSize(width: 0, height: 44))
+    #expect(minimum.width > 0 && minimum.width <= panel.frame.width)
+    #expect(panel.frame.maxX < filter.frame.minX)
+    #expect(filter.frame.maxX == search.frame.minX)
+    #expect(search.frame == searchFrame)
 }

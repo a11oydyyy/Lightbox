@@ -142,7 +142,7 @@ struct LightboxCommands: Commands {
                 Label(FilterText(appState.appLanguage).menuTitle, systemImage: "line.3.horizontal.decrease")
             }
             .keyboardShortcut("f", modifiers: [.command, .option])
-            .disabled(appState.isShowingStartPage)
+            .disabled(!appState.canShowAttributeFilterPanel)
 
             Button {
                 appState.attributeFilter = GalleryAttributeFilter()

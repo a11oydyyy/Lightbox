@@ -131,7 +131,7 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         searchField.sendsSearchStringImmediately = true
         searchField.isHidden = true
         addSubview(searchField)
-        selectionHost.sizingOptions = []
+        selectionHost.sizingOptions = [.intrinsicContentSize]
         transferHost.sizingOptions = []
         addSubview(selectionHost)
         addSubview(transferHost)
@@ -233,8 +233,7 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
     /// `showsAttributeFilterPanel` drives the popover, so the menu command
     /// (⌥⌘F) and the button open and close the same one.
     private func syncFilterPopover() {
-        let wanted = appState.showsAttributeFilterPanel && window != nil
-            && !appState.isShowingStartPage && appState.isOverlayChromeVisible
+        let wanted = appState.showsAttributeFilterPanel && window != nil && appState.canShowAttributeFilterPanel
         guard wanted else {
             if filterPopover.isShown { filterPopover.close() }
             if appState.showsAttributeFilterPanel && window != nil { appState.showsAttributeFilterPanel = false }
@@ -415,7 +414,8 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         let filterText = FilterText(appState.appLanguage)
         label(filterButton, filtering ? "\(filterText.title): \(filterText.chip(appState.attributeFilter))" : filterText.title)
         // Not from inside this pass: SwiftUI calls it during view updates.
-        if filterPopover.isShown != appState.showsAttributeFilterPanel {
+        if filterPopover.isShown != appState.showsAttributeFilterPanel
+            || (appState.showsAttributeFilterPanel && !appState.canShowAttributeFilterPanel) {
             DispatchQueue.main.async { [weak self] in self?.syncFilterPopover() }
         }
         if lastSearchGeneration != appState.searchFocusGeneration {
@@ -533,16 +533,20 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         let right = bounds.width - 8 - (hasTransfer ? 44 : 0)
         place(search, at: NSRect(x: right - 34, y: 6, width: 32, height: 32), animated: animated)
         let center = (windowWidth + galleryInset) / 2 - origin
-        let searchWidth = min(200, max(120, right - center - 114))
+        let leftEdge = leading + 108
+        // 預留緊湊選取列的空間，避免選取變動時搜尋框左右跳動。
+        let filterWidth = LightboxControlMetrics.iconButtonSize
+        let searchLimit = right - leftEdge - 288 - 12 - filterWidth - 4
+        let searchWidth = min(200, max(120, min(right - center - 114, searchLimit)))
         place(searchField, at: NSRect(x: right - searchWidth - 4, y: 8, width: searchWidth, height: 28), animated: animated)
         // Filter stays directly left of the search button or the open field.
-        let filterX = (searching ? right - searchWidth - 4 : right - 34) - 32
+        let filterX = (searching ? right - searchWidth - 4 : right - 34) - filterWidth
         place(filterButton, at: NSRect(x: filterX, y: 6, width: LightboxControlMetrics.iconButtonSize, height: LightboxControlMetrics.iconButtonSize), animated: animated)
-        let leftEdge = leading + 108
         let rightEdge = filterX - 12
         let halfWidth = max(20, min(center - leftEdge, rightEdge - center))
         let location = NSRect(x: center - halfWidth, y: 0, width: halfWidth * 2, height: 44)
-        let titleWidth = min(location.width, ceil((titleButton.title as NSString).size(withAttributes: [
+        let editorMax = min(location.width, 560)
+        let titleWidth = min(editorMax, ceil((titleButton.title as NSString).size(withAttributes: [
             .font: titleButton.font ?? NSFont.systemFont(ofSize: 14, weight: .semibold)
         ]).width) + 20)
         let titleFrame = NSRect(x: center - titleWidth / 2, y: ancestors.pathItems.isEmpty ? 10 : 0, width: titleWidth, height: 23)
@@ -566,7 +570,6 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         place(ancestors, at: NSRect(x: center - ancestorWidth / 2, y: 23, width: ancestorWidth, height: 19), animated: animated)
         // The path editor hugs its text, centered on the title's axis. The
         // field itself keeps the widest width, so only the fill around it grows.
-        let editorMax = min(location.width, 560)
         let editorText = editor.currentEditor()?.string ?? editor.stringValue
         let textWidth = (editorText as NSString).size(withAttributes: [.font: HeaderPathFieldView.font]).width
         let editorWidth = min(editorMax, max(titleWidth, ceil(textWidth) + 32))
@@ -576,8 +579,8 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         ancestors.isHidden = ancestors.pathItems.isEmpty
         // Center the selection where the title sits; widen toward the free
         // space between the controls only when the symmetric slot is too narrow.
-        let selectionWidth = ceil(selectionHost.fittingSize.width)
-        let selectionFrame = selectionWidth <= location.width
+        let selectionWidth = ceil(selectionHost.intrinsicContentSize.width)
+        let selectionFrame = selectionWidth > 0 && selectionWidth <= location.width
             ? location
             : NSRect(x: leftEdge, y: 0, width: max(0, rightEdge - leftEdge), height: 44)
         place(selectionHost, at: selectionFrame, animated: animated)
