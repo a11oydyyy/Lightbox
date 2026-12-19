@@ -380,3 +380,72 @@ private func headerFixture() throws -> (AppState, NativeNavigationBar, NSWindow)
     #expect(filter.frame.maxX == search.frame.minX)
     #expect(search.frame == searchFrame)
 }
+
+@MainActor
+@Test(arguments: [true, false])
+func nativeHeaderBlocksBackgroundCommandsDuringInspection(comparing: Bool) throws {
+    let (state, header, window) = try headerFixture()
+    defer { window.close() }
+    state.assets = ["a", "b"].map { previewRouteAsset(id: $0, name: $0 + ".jpg", addedAt: 0) }
+    state.selectedAssetIDs = ["a", "b"]
+    if comparing {
+        state.showComparisonFromSelection()
+    } else {
+        state.previewAssetID = "a"
+        state.previewPhase = .open
+    }
+    try #require(state.hasActiveOverlay)
+    header.refresh()
+    let responder = window.firstResponder
+    let folder = state.currentFolderURL
+    let collapsed = state.sidebarCollapsed
+    let search = state.searchFocusGeneration
+    let path = state.goToFolderFocusGeneration
+    state.focusSearch()
+    state.focusGoToFolder()
+    state.toggleSidebar()
+    state.openParentFolder()
+    header.refresh()
+    #expect(!state.canOpenParentFolder)
+    #expect(state.currentFolderURL == folder)
+    #expect(state.sidebarCollapsed == collapsed)
+    #expect(state.searchFocusGeneration == search)
+    #expect(state.goToFolderFocusGeneration == path)
+    #expect(window.firstResponder === responder)
+    #expect(state.hasActiveOverlay)
+}
+
+@MainActor
+@Test func nativeHeaderKeepsSelectionOnSearchAndReleasesEmptyFieldOnTabChange() async throws {
+    let (state, header, window) = try headerFixture()
+    defer { window.close() }
+    state.assets = [previewRouteAsset(id: "a", name: "a.jpg", addedAt: 0)]
+    state.replaceSelection(with: ["a"])
+    header.refresh()
+    state.focusSearch()
+    header.refresh()
+    let field = try #require(header.subviews.compactMap { $0 as? NSSearchField }.first)
+    try #require(await waitForLightboxState { field.currentEditor() != nil && !field.isHidden })
+    #expect(state.selectedAssetIDs == ["a"])
+    let original = state.activeTabID
+    state.duplicateTab(original)
+    try #require(state.activeTabID != original)
+    header.refresh()
+    #expect(await waitForLightboxState { field.currentEditor() == nil && field.isHidden })
+}
+
+@MainActor
+@Test func nativeHeaderDisablesPathEditingInTrash() throws {
+    let (state, header, window) = try headerFixture()
+    defer { window.close() }
+    let title = try #require(headerDescendants(header).compactMap { $0 as? NSButton }.first { $0.title == "GR3X" })
+    state.isApplyingTabState = true
+    state.selectedFilter = .trash
+    state.isApplyingTabState = false
+    header.refresh()
+    #expect(!title.isEnabled)
+    #expect(title.menu == nil && title.toolTip == nil)
+    let old = state.goToFolderFocusGeneration
+    state.focusGoToFolder()
+    #expect(state.goToFolderFocusGeneration == old)
+}

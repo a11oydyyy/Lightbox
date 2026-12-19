@@ -115,14 +115,22 @@ import Testing
     view.onOpenWith = { _ in actions += 1 }
     view.onShare = { _ in actions += 1 }
     view.onAddToCompareTray = { actions += 1 }
+    view.onToggleTag = { _ in actions += 1 }
+    view.onRename = { actions += 1 }
+    view.onQuickLook = { actions += 1 }
+    let menuActions: [AssetContextMenu.Action] = [
+        .restore, .trash, .reveal, .openWith(nil), .openWith(URL(fileURLWithPath: "/Example.app")),
+        .copy, .share, .compare, .toggleTag("Green"), .rename, .quickLook
+    ]
+    view.isInteractionEnabled = true
+    for action in menuActions { view.performMenuAction(action) }
+    #expect(actions == menuActions.count)
+    actions = 0
     view.isInteractionEnabled = false
     view.configureAccessibility(selected: false)
     view.copy(nil)
     view.selectAll(nil)
-    for selector in ["restore", "moveToTrash", "revealInFinder", "openWithOtherApplication", "copyAsset", "shareAsset", "addToCompareTray"] {
-        _ = view.perform(NSSelectorFromString(selector))
-    }
-    _ = view.perform(NSSelectorFromString("openWithSelectedApplication:"), with: NSMenuItem())
+    for action in menuActions { view.performMenuAction(action) }
     #expect(!view.accessibilityPerformPress())
     #expect(!view.accessibilityCopy())
     #expect(!view.accessibilityCompare())

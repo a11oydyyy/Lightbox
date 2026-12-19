@@ -158,3 +158,32 @@ import SQLite3
     state.searchText = ""
     #expect(state.activeAssets.allSatisfy { $0.metadataLoaded && $0.width == 24 && $0.height == 24 })
 }
+
+@MainActor
+@Test func nameSearchKeepsOnlyVisibleSelectionAfterScan() async throws {
+    let work = FileManager.default.temporaryDirectory.appendingPathComponent("LightboxSelection-\(UUID())")
+    try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: work) }
+    for name in ["rose.png", "leaf.png"] { try Data([1]).write(to: work.appendingPathComponent(name)) }
+    let source = LibrarySource.favorites(rootURL: work)
+    let tab = LightboxTab(source: source, folderURL: work)
+    let defaults = try #require(LightboxTestUserDefaults())
+    LightboxTabStore.save(tabs: [tab], activeTabID: tab.id, defaults: defaults)
+    let state = makeTestAppState(libraryDefaults: defaults)
+    await state.libraryLoadTask?.value
+    let leaf = try #require(state.activeAssets.first { $0.originalName == "leaf.png" })
+    let rose = try #require(state.activeAssets.first { $0.originalName == "rose.png" })
+    state.replaceSelection(with: [leaf.id, rose.id], primary: leaf.id, anchor: leaf.id)
+    state.galleryKeyboardFocusID = leaf.id
+    state.searchText = "rose"
+    await state.searchTask?.value
+    #expect(state.selectedAssetIDs == [rose.id])
+    #expect(state.selectedAssetID == rose.id)
+    #expect(state.selectionAnchorID == rose.id)
+    #expect(state.galleryKeyboardFocusID == nil)
+    state.searchText = "zzz"
+    await state.searchTask?.value
+    #expect(state.selectedAssetIDs.isEmpty)
+    #expect(state.selectedAssetID == nil)
+    #expect(state.selectionAnchorID == nil)
+}

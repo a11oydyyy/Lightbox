@@ -35,7 +35,7 @@ enum FileListMetrics {
     /// back into the same shape.
     static let thumbnailRadius: CGFloat = 3
     static let selectionInset: CGFloat = 4
-    static let selectionRadius: CGFloat = 6
+    static let selectionRadius = RadiusTokens.card
     /// Room for the floating bottom bar below the last row.
     static let bottomInset: CGFloat = 70
 
@@ -65,21 +65,7 @@ struct GalleryListView: View {
         ZStack {
             FileListTable(appState: appState, selection: appState.selection, keyboardFocus: appState.keyboardFocus)
             if showsEmptyState {
-                if appState.attributeFilter.isActive {
-                    VStack(spacing: 8) {
-                        Text(FilterText(appState.appLanguage).noMatches)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(LightboxColorTokens.mutedText)
-                        Button(FilterText(appState.appLanguage).clear) {
-                            appState.attributeFilter = GalleryAttributeFilter()
-                        }
-                        .controlSize(.small)
-                    }
-                } else {
-                    Text(appState.localized(appState.hasSearchQuery ? .noMatches : .noImagesHere))
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(LightboxColorTokens.mutedText)
-                }
+                GalleryEmptyState(appState: appState)
             }
         }
         // Below the 52pt header; the same gutters as the gallery, the
@@ -539,7 +525,7 @@ final class FileListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard !isSyncing, let table = notification.object as? NSTableView else { return }
         let selected = table.selectedRowIndexes.filter { rows.indices.contains($0) }
-        let assets = selected.compactMap { rows[$0].asset }
+        let assets = selectedFiles(in: table)
         guard !assets.isEmpty else {
             if let row = selected.first, case .folder(let folder) = rows[row] {
                 appState.selectGalleryFolder(folder.id)
@@ -593,9 +579,13 @@ final class FileListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         }
     }
 
+    func selectedFiles(in table: NSTableView) -> [LightboxAsset] {
+        table.selectedRowIndexes.compactMap { rows.indices.contains($0) ? rows[$0].asset : nil }
+    }
+
     func copySelection(in table: NSTableView) {
-        guard rows.indices.contains(table.selectedRow), let asset = rows[table.selectedRow].asset else { return }
-        appState.copyToClipboard(asset)
+        guard !appState.hasActiveOverlay else { return }
+        appState.copyFilesToClipboard(selectedFiles(in: table))
     }
 
     func menu(forRow row: Int) -> NSMenu? {
@@ -614,33 +604,26 @@ final class FileListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
             menu.addItem(ClosureMenuItem(titles.showInFinder) { [weak self] in self?.appState.revealFolderInFinder(folder) })
         case .asset(let asset):
             menu.addItem(ClosureMenuItem(text.open) { [weak self] in self?.activate(row: row) })
-            menu.addItem(ClosureMenuItem(titles.quickLook) { [weak self] in
-                guard let self else { return }
-                self.appState.showQuickLook(self.appState.operationTargetAssets(fallback: asset))
-            })
-            if !asset.isDeleted {
-                menu.addItem(ClosureMenuItem(titles.rename) { [weak self] in self?.appState.beginRename(fallback: asset) })
+            let compareTitle = appState.selectedAssetIDs.count > 1
+                ? appState.localized(.addSelectedToCompareTray) : appState.localized(.addToCompareTray)
+            let actions = AssetContextMenu(titles: titles, compareTitle: compareTitle) { [weak self] action in
+                guard let self, !appState.hasActiveOverlay else { return }
+                switch action {
+                case .copy: appState.copyToClipboard(asset)
+                case .share:
+                    if let table { appState.share(asset, from: table) }
+                case .openWith(let url): appState.openWithApplication(asset, applicationURL: url)
+                case .quickLook: appState.showQuickLook(appState.operationTargetAssets(fallback: asset))
+                case .rename: appState.beginRename(fallback: asset)
+                case .restore: appState.restore(asset)
+                case .compare: appState.addSelectedToCompareTray(fallback: asset)
+                case .reveal: appState.revealInFinder(asset)
+                case .toggleTag(let tag): appState.toggleTag(tag, to: asset)
+                case .trash: appState.markDeleted(asset)
+                }
             }
-            menu.addItem(ClosureMenuItem(titles.copy) { [weak self] in self?.appState.copyToClipboard(asset) })
-            if !asset.isDeleted, asset.isImage, PhotoshopApp.url != nil {
-                menu.addItem(.separator())
-                menu.addItem(ClosureMenuItem(titles.openInPhotoshop) { [weak self] in self?.appState.openInPhotoshop(fallback: asset) })
-            }
-            menu.addItem(.separator())
-            if asset.isDeleted {
-                menu.addItem(ClosureMenuItem(titles.restore) { [weak self] in self?.appState.restore(asset) })
-            } else {
-                let compareTitle = appState.selectedAssetIDs.count > 1
-                    ? appState.localized(.addSelectedToCompareTray) : appState.localized(.addToCompareTray)
-                let compare = ClosureMenuItem(compareTitle) { [weak self] in self?.appState.addSelectedToCompareTray(fallback: asset) }
-                compare.isEnabled = asset.isImage
-                menu.addItem(compare)
-            }
-            menu.addItem(ClosureMenuItem(titles.showInFinder) { [weak self] in self?.appState.revealInFinder(asset) })
-            if !asset.isDeleted {
-                menu.addItem(.separator())
-                menu.addItem(ClosureMenuItem(titles.moveToTrash) { [weak self] in self?.appState.deleteSelectedAssets() })
-            }
+            actions.append(to: menu, url: asset.sourceURL, tags: asset.tags, deleted: asset.isDeleted,
+                           canReveal: asset.sourceURL != nil)
         }
         return menu
     }
@@ -665,21 +648,6 @@ final class FileListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
                    endedAt screenPoint: NSPoint, operation: NSDragOperation) {
         LightboxDragState.endAssetDrag()
     }
-}
-
-/// A menu item that runs a closure.
-private final class ClosureMenuItem: NSMenuItem {
-    private let handler: () -> Void
-
-    init(_ title: String, handler: @escaping () -> Void) {
-        self.handler = handler
-        super.init(title: title, action: #selector(run), keyEquivalent: "")
-        target = self
-    }
-
-    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    @objc private func run() { handler() }
 }
 
 // MARK: - Header

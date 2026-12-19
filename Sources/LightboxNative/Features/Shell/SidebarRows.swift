@@ -641,7 +641,7 @@ struct SidebarSymbolIcon: View {
         default: symbol
         }
     }
-    private var outlineSymbol: String {
+    static func outlineSymbol(for symbol: String) -> String {
         switch symbol {
         case "app": "square.stack.3d.up"
         case "doc": "doc.text"
@@ -664,7 +664,7 @@ struct SidebarSymbolIcon: View {
     private var isFilled: Bool { isEmphasized || tagColor != nil }
 
     var body: some View {
-        Image(systemName: isFilled ? filledSymbol : outlineSymbol)
+        Image(systemName: isFilled ? filledSymbol : Self.outlineSymbol(for: symbol))
             .font(.system(size: pointSize, weight: isFilled ? .medium : .regular))
             .symbolRenderingMode(isFilled ? .hierarchical : .monochrome)
             .foregroundStyle(color)

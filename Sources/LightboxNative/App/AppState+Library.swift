@@ -375,6 +375,9 @@ extension AppState {
             )
             if self.searchGeneration == request.refreshID {
                 self.searchStatus?.metadataProcessed = processed
+                if self.attributeFilter.needsMetadataPass, self.searchStatus?.isLoadingMetadata == false {
+                    self.reconcileSearchSelection()
+                }
             }
         }
         assetMetadata.onFinish = { [weak self] request, elapsed in

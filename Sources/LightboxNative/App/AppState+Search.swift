@@ -293,6 +293,7 @@ extension AppState {
                 )
                 self.rebuildActiveAssets()
                 self.rebuildActiveFolderEntries()
+                self.reconcileSearchSelection()
                 self.removeDetachedSelection()
                 if !metadataTargets.isEmpty {
                     self.searchMetadata.start(AssetMetadataLoader.Request(

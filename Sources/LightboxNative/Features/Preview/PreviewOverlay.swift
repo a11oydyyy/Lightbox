@@ -502,6 +502,7 @@ private struct PreviewKeyboardLayer: NSViewRepresentable {
         let view = PreviewKeyboardView()
         view.onFocusAcquired = onFocusAcquired
         view.onKeysActiveChanged = onKeysActiveChanged
+        view.onInformation = onInformation
         view.onPrevious = onPrevious
         view.onNext = onNext
         view.onCull = onCull

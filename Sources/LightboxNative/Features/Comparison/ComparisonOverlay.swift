@@ -312,13 +312,7 @@ private struct ComparisonPane: View {
                 .overlay { shape.strokeBorder(LightboxColorTokens.border.opacity(0.55), lineWidth: 0.5) }
                 .shadow(color: .black.opacity(0.14), radius: 12, y: 6)
                 .overlay(alignment: .topLeading) {
-                    Text(label)
-                        .font(.system(size: 11, weight: .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(.white)
-                        .frame(width: 22, height: 22)
-                        .background(.black.opacity(0.42), in: Circle())
-                        .overlay { Circle().strokeBorder(.white.opacity(0.28), lineWidth: 0.5) }
+                    CompareTrayMembershipBadge(label: label)
                         .padding(8)
                         .accessibilityHidden(true)
                 }

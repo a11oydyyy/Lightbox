@@ -9,13 +9,22 @@ extension AppState {
         !isShowingStartPage && isOverlayChromeVisible
     }
 
+    var canFocusSearch: Bool { !hasActiveOverlay && !isShowingStartPage }
+    var canEditFolderPath: Bool { !hasActiveOverlay && !isViewingTrash }
+
+    func toggleSidebar() {
+        guard !hasActiveOverlay else { return }
+        sidebarCollapsed.toggle()
+    }
+
     func focusSearch() {
-        guard !isShowingStartPage else { return }
+        guard canFocusSearch else { return }
         galleryKeyboardFocusID = nil
         searchFocusGeneration += 1
     }
 
     func focusGoToFolder() {
+        guard canEditFolderPath else { return }
         galleryKeyboardFocusID = nil
         goToFolderFocusGeneration += 1
     }
@@ -206,7 +215,7 @@ extension AppState {
     }
 
     var canOpenParentFolder: Bool {
-        guard !isShowingStartPage else { return false }
+        guard !hasActiveOverlay, !isShowingStartPage else { return false }
         guard !isViewingTrash else { return false }
         let currentPath = currentFolderURL.standardizedFileURL.path
         let parentPath = currentFolderURL.deletingLastPathComponent().standardizedFileURL.path

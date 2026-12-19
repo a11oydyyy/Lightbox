@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct TrashAccessHint: View {
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.lightboxGlassOpacity) private var glassOpacity
 
     var message: String
@@ -9,9 +8,6 @@ struct TrashAccessHint: View {
     var action: () -> Void
 
     var body: some View {
-        let materialOpacity = GlassTokens.floatingCapsuleMaterialOpacity(glassOpacity)
-        let fillOpacity = GlassTokens.floatingCapsuleFillOpacity(glassOpacity, colorScheme: colorScheme)
-        let strokeOpacity = GlassTokens.floatingCapsuleStrokeOpacity(glassOpacity)
         let shadowOpacity = GlassTokens.floatingCapsuleShadowOpacity(glassOpacity)
 
         HStack(spacing: 12) {
@@ -33,26 +29,20 @@ struct TrashAccessHint: View {
         .padding(.leading, 14)
         .padding(.trailing, 7)
         .frame(height: 34)
-        .background(.ultraThinMaterial.opacity(materialOpacity), in: Capsule())
-        .background {
-            Capsule()
-                .fill(Color(nsColor: .controlBackgroundColor).opacity(fillOpacity))
-        }
-        .overlay {
-            Capsule()
-                .stroke(Color.primary.opacity(strokeOpacity), lineWidth: 0.7)
-        }
+        .bottomControlGlass(Capsule())
         .shadow(color: .black.opacity(shadowOpacity), radius: 8, y: 3)
     }
 }
 
 struct GalleryEmptyState: View {
-    var symbol: String
-    var title: String
-    var actionTitle: String? = nil
-    var action: () -> Void = {}
+    @ObservedObject var appState: AppState
 
     var body: some View {
+        let filtered = appState.attributeFilter.isActive
+        let symbol = filtered ? "line.3.horizontal.decrease"
+            : (appState.hasSearchQuery ? "magnifyingglass" : "photo.on.rectangle.angled")
+        let title = filtered ? FilterText(appState.appLanguage).noMatches
+            : appState.localized(appState.hasSearchQuery ? .noMatches : .noImagesHere)
         VStack(spacing: 10) {
             Image(systemName: symbol)
                 .font(.system(size: 30, weight: .light))
@@ -63,13 +53,15 @@ struct GalleryEmptyState: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(LightboxColorTokens.mutedText)
 
-            if let actionTitle {
-                Button(actionTitle, action: action)
+            if filtered {
+                Button(FilterText(appState.appLanguage).clear) {
+                    appState.attributeFilter = GalleryAttributeFilter()
+                }
                     .controlSize(.small)
                     .padding(.top, 2)
             }
         }
-        .allowsHitTesting(actionTitle != nil)
+        .allowsHitTesting(filtered)
     }
 }
 
@@ -129,15 +121,11 @@ struct SearchGroupHeader: View {
 }
 
 struct SearchLimitHint: View {
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.lightboxGlassOpacity) private var glassOpacity
 
     var message: String
 
     var body: some View {
-        let materialOpacity = GlassTokens.floatingCapsuleMaterialOpacity(glassOpacity)
-        let fillOpacity = GlassTokens.floatingCapsuleFillOpacity(glassOpacity, colorScheme: colorScheme)
-        let strokeOpacity = GlassTokens.floatingCapsuleStrokeOpacity(glassOpacity)
         let shadowOpacity = GlassTokens.floatingCapsuleShadowOpacity(glassOpacity)
 
         HStack(spacing: 7) {
@@ -153,16 +141,8 @@ struct SearchLimitHint: View {
                 .minimumScaleFactor(0.82)
         }
         .padding(.horizontal, 12)
-        .frame(height: 32)
-        .background(.ultraThinMaterial.opacity(materialOpacity), in: Capsule())
-        .background {
-            Capsule()
-                .fill(Color(nsColor: .controlBackgroundColor).opacity(fillOpacity))
-        }
-        .overlay {
-            Capsule()
-                .stroke(Color.primary.opacity(strokeOpacity), lineWidth: 0.7)
-        }
+        .frame(height: 34)
+        .bottomControlGlass(Capsule())
         .shadow(color: .black.opacity(shadowOpacity), radius: 8, y: 3)
         .frame(maxWidth: .infinity, alignment: .center)
     }
@@ -184,6 +164,7 @@ struct FolderRowView: View, Equatable {
     var nudges: [LibraryFolderEntry.ID: Int] = [:]
     var summaries: FolderSummaryService? = nil
     var imageCountText: (Int) -> String = { "\($0)" }
+    var selectFolder: (String) -> Void
     var clearSelection: () -> Void
     var showsRelativePath = false
     var open: (LibraryFolderEntry) -> Void
@@ -215,7 +196,7 @@ struct FolderRowView: View, Equatable {
                     selectedFolderID: selectedFolderID,
                     showInFinderTitle: showInFinderTitle, openInNewTabTitle: openInNewTabTitle,
                     renameTitle: renameTitle,
-                    clearSelection: clearSelection, open: open, openInNewTab: openInNewTab,
+                    selectFolder: selectFolder, clearSelection: clearSelection, open: open, openInNewTab: openInNewTab,
                     rename: rename, reveal: reveal,
                     summaries: summaries, imageCountText: imageCountText, nudges: nudges
                 )

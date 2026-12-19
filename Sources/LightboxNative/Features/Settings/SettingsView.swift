@@ -267,7 +267,7 @@ private struct SidebarLocationToggle: View {
         // name — matching the spacing of Finder's sidebar editor.
         Toggle(isOn: isVisible) {
             HStack(spacing: 6) {
-                Image(systemName: locationID.systemImage)
+                Image(systemName: SidebarSymbolIcon.outlineSymbol(for: locationID.systemImage))
                     .symbolRenderingMode(.monochrome)
                     .foregroundStyle(.primary)
                     .font(.system(size: 14))

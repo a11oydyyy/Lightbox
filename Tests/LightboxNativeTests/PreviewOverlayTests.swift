@@ -1,3 +1,4 @@
+import SwiftUI
 import Testing
 import Combine
 import AppKit
@@ -532,4 +533,44 @@ import SQLite3
     state.handleGalleryKey(123, modifiers: [], from: b.id)
     #expect(state.galleryKeyboardFocusID == a.id)
     #expect(state.galleryKeyboardScrollGeneration == initialGeneration + 2)
+}
+
+@MainActor
+@Test func previewEscapeLeavesLoupeBeforeClosingPreview() async throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("LightboxLoupe-\(UUID()).png")
+    let bitmap = try #require(makeTestImage()?.representations.first as? NSBitmapImageRep)
+    try #require(bitmap.representation(using: .png, properties: [:])).write(to: url)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let state = makeTestAppState()
+    state.libraryLoadTask?.cancel()
+    let asset = previewRouteAsset(id: "zoom", name: url.lastPathComponent, addedAt: 0, sourceURL: url)
+    state.assets = [asset]
+    state.showPreview(for: asset)
+    try #require(await waitForLightboxState(timeout: .seconds(3)) { state.previewAssetID == asset.id })
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 680),
+                          styleMask: .titled, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.alphaValue = 0
+    window.ignoresMouseEvents = true
+    let host = NSHostingView(rootView: PreviewOverlay(asset: asset, presentation: state.preview).environmentObject(state))
+    window.contentView = host
+    defer { state.closePreview(); window.close() }
+    window.orderFrontRegardless()
+    func containsLoupe(_ view: NSView) -> Bool {
+        view is PreviewLoupeView || view.subviews.contains { containsLoupe($0) }
+    }
+    try #require(await waitForLightboxState(timeout: .seconds(3)) { window.firstResponder is PreviewKeyboardView && state.previewPhase == .open })
+    func press(_ code: UInt16, _ key: String) throws {
+        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: key,
+            charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
+        window.sendEvent(event)
+    }
+    try press(6, "z")
+    try #require(await waitForLightboxState(timeout: .seconds(3)) { containsLoupe(host) })
+    try press(53, "\u{1b}")
+    try #require(await waitForLightboxState(timeout: .seconds(3)) { !containsLoupe(host) })
+    #expect(state.previewPhase == .open)
+    try press(53, "\u{1b}")
+    #expect(await waitForLightboxState(timeout: .seconds(3)) { state.previewPhase == .closed })
 }

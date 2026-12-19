@@ -100,23 +100,9 @@ private struct GalleryContentView: View {
             && !(appState.attributeFilter.needsMetadataPass && appState.isReadingImageSizes)
     }
 
-    private var hasSearchQuery: Bool {
-        appState.hasSearchQuery
-    }
-
     private var visibleFolderEntries: [LibraryFolderEntry] {
         guard appState.showFolderCards, !appState.isViewingTrash else { return [] }
         return appState.activeFolderEntries
-    }
-
-    private var emptyStateSymbol: String {
-        if appState.attributeFilter.isActive { return "line.3.horizontal.decrease" }
-        return hasSearchQuery ? "magnifyingglass" : "photo.on.rectangle.angled"
-    }
-
-    private var emptyStateTitle: String {
-        if appState.attributeFilter.isActive { return FilterText(appState.appLanguage).noMatches }
-        return appState.localized(hasSearchQuery ? .noMatches : .noImagesHere)
     }
 
     var body: some View {
@@ -168,6 +154,7 @@ private struct GalleryContentView: View {
                                 nudges: appState.folderNudges,
                                 summaries: appState.folderSummaries,
                                 imageCountText: { appState.folderImageCountText($0) },
+                                selectFolder: { appState.selectGalleryFolder($0) },
                                 clearSelection: { appState.clearSelection() },
                                 showsRelativePath: appState.hasSearchQuery
                             ) { folder in
@@ -417,13 +404,7 @@ private struct GalleryContentView: View {
                 }
 
                 if showsEmptyState {
-                    GalleryEmptyState(
-                        symbol: emptyStateSymbol,
-                        title: emptyStateTitle,
-                        actionTitle: appState.attributeFilter.isActive ? FilterText(appState.appLanguage).clear : nil
-                    ) {
-                        appState.attributeFilter = GalleryAttributeFilter()
-                    }
+                    GalleryEmptyState(appState: appState)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                         .padding(.top, 58)
                         .transition(.opacity.combined(with: .scale(scale: 0.985)))

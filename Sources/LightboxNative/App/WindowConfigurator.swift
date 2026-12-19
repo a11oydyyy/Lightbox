@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 
 struct WindowConfigurator: NSViewRepresentable {
+    static let minimumSize = NSSize(width: 980, height: 680)
+
     /// Marks the library window among the app's windows.
     static let toolbarIdentifier = NSToolbar.Identifier("Lightbox.WindowHeader")
 
@@ -94,8 +96,7 @@ struct WindowConfigurator: NSViewRepresentable {
         }
 
         @objc private func toggleSidebar() {
-            guard appState.previewAssetID == nil && !appState.isComparing else { return }
-            appState.sidebarCollapsed.toggle()
+            appState.toggleSidebar()
             updateSidebarButton()
         }
 
@@ -151,10 +152,13 @@ struct WindowConfigurator: NSViewRepresentable {
             appState.quickLook.attach(to: window)
             headerAccessory = accessory
             headerHost = host
-            window.minSize = NSSize(width: 980, height: 680)
             window.backgroundColor = .clear
             NotificationCenter.default.addObserver(self, selector: #selector(resizeHeader), name: NSWindow.didResizeNotification, object: window)
-            DispatchQueue.main.async { [weak self] in self?.resizeHeader() }
+            // 原生工具列完成佈局後才套用視窗下限，避免 AppKit 再加一次高度差。
+            DispatchQueue.main.async { [weak self] in
+                self?.configuredWindow?.contentMinSize = WindowConfigurator.minimumSize
+                self?.resizeHeader()
+            }
         }
 
         deinit { NotificationCenter.default.removeObserver(self) }

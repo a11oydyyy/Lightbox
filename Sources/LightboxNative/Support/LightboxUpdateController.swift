@@ -97,6 +97,20 @@ final class LightboxUpdateController: ObservableObject {
         await checkForUpdates(appState: appState, origin: .automatic)
     }
 
+    var menuOffer: Offer? {
+        guard case .available = updateState else { return nil }
+        return offer
+    }
+
+    /// 依點擊時選單顯示的版本處理。沒有可顯示進度的主視窗時，由設定頁確認安裝。
+    func performMenuAction(offer: Offer?, appState: AppState, origin: Origin) async {
+        if let offer {
+            if origin == .menu { await install(offer, appState: appState, origin: origin) }
+        } else {
+            await checkForUpdates(appState: appState, origin: origin)
+        }
+    }
+
     func checkForUpdates(appState: AppState, origin: Origin = .menu) async {
         guard !operationInProgress, !updateState.isBusy else { return }
         operationInProgress = true

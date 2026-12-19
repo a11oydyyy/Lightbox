@@ -56,8 +56,10 @@ import Testing
 
 @Test @MainActor func folderGridKeyboardRevealsLastFolderAndRetainsFocusAcrossResize() throws {
     var opened: [String] = []
+    var selected: String?
     var cleared = false
     var model = folderGridFixture(449, open: { opened.append($0.id) }, clear: { cleared = true })
+    model.selectFolder = { selected = $0 }
     let view = NativeFolderGridView()
     view.configure(model)
     let scroll = NSScrollView(frame: CGRect(x: 0, y: 0, width: 600, height: 240))
@@ -94,6 +96,7 @@ import Testing
     #expect(opened == [lastID])
     try press(123)
     #expect(view.focusedID == model.folders[447].id)
+    #expect(selected == model.folders[447].id)
     try press(53)
     #expect(cleared && view.focusedID == nil)
 }

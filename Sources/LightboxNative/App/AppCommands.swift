@@ -13,7 +13,7 @@ struct LightboxCommands: Commands {
     }
 
     private var updateMenuTitle: String {
-        if case let .available(version) = updater.updateState {
+        if let version = updater.menuOffer?.version {
             return "\(appState.localized(.installUpdate))… (\(version))"
         }
         return appState.localized(.checkForUpdates)
@@ -58,7 +58,7 @@ struct LightboxCommands: Commands {
                 Label(appState.localized(.search), systemImage: "magnifyingglass")
             }
             .keyboardShortcut("f", modifiers: [.command])
-            .disabled(appState.isShowingStartPage)
+            .disabled(!appState.canFocusSearch)
 
             // Photoshop, for finishing Camera Raw edits.
             if PhotoshopApp.url != nil {
@@ -162,11 +162,12 @@ struct LightboxCommands: Commands {
             .disabled(appState.isShowingStartPage)
 
             Button {
-                appState.sidebarCollapsed.toggle()
+                appState.toggleSidebar()
             } label: {
                 Label(appState.localized(appState.sidebarCollapsed ? .openSidebar : .closeSidebar), systemImage: "sidebar.left")
             }
             .keyboardShortcut("b", modifiers: [.command])
+            .disabled(appState.hasActiveOverlay)
 
             Divider()
         }
@@ -205,6 +206,7 @@ struct LightboxCommands: Commands {
                 Label(appState.localized(.goToFolder), systemImage: "folder")
             }
             .keyboardShortcut("g", modifiers: [.command, .shift])
+            .disabled(!appState.canEditFolderPath)
         }
 
         CommandMenu(appState.localized(.tabs)) {
@@ -326,12 +328,13 @@ private struct UpdateMenuItem: View {
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
+        let offer = updater.menuOffer
         Button(title) {
             // With no library window there is no header to answer in.
             let origin = LightboxUpdateController.Origin.userCheck(
                 libraryWindowOnScreen: WindowConfigurator.isLibraryWindowOnScreen && appState.canPresentHeaderAction)
             if origin == .settings { openSettings() }
-            Task { await updater.checkForUpdates(appState: appState, origin: origin) }
+            Task { await updater.performMenuAction(offer: offer, appState: appState, origin: origin) }
         }
     }
 }

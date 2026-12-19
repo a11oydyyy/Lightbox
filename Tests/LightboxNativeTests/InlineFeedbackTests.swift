@@ -464,3 +464,17 @@ private let newerRelease = LightboxUpdateChecker.CheckResult.updateAvailable(
     }
     #expect(redPixels > 100)
 }
+
+@Test @MainActor func updateMenuInstallsOnlyTheVersionShownAtClick() async throws {
+    let state = makeTestAppState()
+    var installed: [String] = []
+    let controller = updateController(fetch: { newerRelease }, apply: { _, version in installed.append(version) })
+    #expect(controller.menuOffer == nil)
+    await controller.performMenuAction(offer: nil, appState: state, origin: .menu)
+    let offer = try #require(controller.menuOffer)
+    #expect(offer.version == "9.0.0" && installed.isEmpty)
+    await controller.performMenuAction(offer: offer, appState: state, origin: .settings)
+    #expect(installed.isEmpty)
+    await controller.performMenuAction(offer: offer, appState: state, origin: .menu)
+    #expect(installed == ["9.0.0"])
+}

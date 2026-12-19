@@ -101,6 +101,7 @@ struct NativeFolderGrid: NSViewRepresentable {
     var showInFinderTitle: String
     var openInNewTabTitle: String
     var renameTitle: String = ""
+    var selectFolder: (String) -> Void = { _ in }
     var clearSelection: () -> Void
     var open: (LibraryFolderEntry) -> Void
     var openInNewTab: (LibraryFolderEntry) -> Void
@@ -659,12 +660,20 @@ final class NativeFolderGridView: NSView, NSDraggingSource {
         guard let index = indicesByID[id] else { return }
         focusedID = id
         scrollToVisible(placement.frame(at: index))
-        window?.makeFirstResponder(self)
+        if window?.firstResponder !== self { window?.makeFirstResponder(self) }
+        if configuration?.selectedFolderID != id { configuration?.selectFolder(id) }
         needsDisplay = true
     }
     override func becomeFirstResponder() -> Bool {
         if focusedID == nil { focusedID = configuration?.folders.first?.id }
-        if let focusedID, let index = indicesByID[focusedID] { scrollToVisible(placement.frame(at: index)) }
+        if let focusedID, let index = indicesByID[focusedID] {
+            scrollToVisible(placement.frame(at: index))
+            // AppKit 也會在開窗及背景點擊時自動分派焦點，只有 Tab 導覽才同步選取。
+            if NSApp.currentEvent?.type == .keyDown, NSApp.currentEvent?.keyCode == 48,
+               configuration?.selectedFolderID != focusedID {
+                configuration?.selectFolder(focusedID)
+            }
+        }
         if focusMonitor == nil {
             focusMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
                 MainActor.assumeIsolated {

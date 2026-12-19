@@ -54,6 +54,13 @@ import Testing
 
     // Picking rows selects those files in the app (the header bar, tags,
     // compare and the menus all follow); the app's selection shows in the rows.
+    table.selectRowIndexes([0, 1, 2], byExtendingSelection: false)
+    #expect(coordinator.selectedFiles(in: table).map(\.originalName) == ["a.jpg", "b.jpg"])
+    let imageMenu = try #require(coordinator.menu(forRow: 1))
+    let titles = AssetContextMenuTitles(appState: state)
+    #expect(imageMenu.item(withTitle: titles.share) != nil)
+    #expect(imageMenu.item(withTitle: titles.openWith)?.submenu != nil)
+    #expect(imageMenu.items.contains { $0.view is ColorTagMenuView })
     table.selectRowIndexes([1, 2], byExtendingSelection: false)
     #expect(state.selectedAssetIDs == Set(coordinator.rows[1...2].compactMap(\.asset?.id)))
     #expect(state.canCompareSelection)
@@ -97,7 +104,6 @@ import Testing
     coordinator.update(table, appState: state)
     let pdfRow = try #require(coordinator.rows.firstIndex { $0.asset?.originalName == "doc.pdf" })
     let menu = try #require(coordinator.menu(forRow: pdfRow))
-    let titles = AssetContextMenuTitles(appState: state)
     #expect(menu.items.contains { $0.title == titles.rename } && menu.items.contains { $0.title == titles.quickLook })
     #expect(menu.items.first { $0.title == state.localized(.addToCompareTray) }?.isEnabled == false)
 }

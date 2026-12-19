@@ -437,187 +437,27 @@ final class AssetInteractionView: NSView, NSDraggingSource {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        let copyItem = actionItem(title: menuTitles.copy, action: #selector(copyAsset))
-        copyItem.isEnabled = assetURL != nil
-        menu.addItem(copyItem)
-
-        let shareItem = actionItem(title: menuTitles.share, action: #selector(shareAsset))
-        shareItem.isEnabled = assetURL != nil
-        menu.addItem(shareItem)
-
-        let openWithItem = NSMenuItem(title: menuTitles.openWith, action: nil, keyEquivalent: "")
-        openWithItem.isEnabled = assetURL != nil
-        if let assetURL {
-            openWithItem.submenu = openWithMenu(for: assetURL)
+        let actions = AssetContextMenu(titles: menuTitles, compareTitle: compareMenuTitle) { [weak self] action in
+            self?.performMenuAction(action)
         }
-        menu.addItem(openWithItem)
-
-        // Photoshop by name, as Bridge offers it: it is where Camera Raw
-        // edits are finished.
-        if !isDeleted, let assetURL, LightboxAsset.isImageName(assetURL.lastPathComponent),
-           let photoshopURL = PhotoshopApp.url {
-            let photoshopItem = actionItem(title: menuTitles.openInPhotoshop, action: #selector(openWithSelectedApplication(_:)))
-            photoshopItem.representedObject = photoshopURL
-            let icon = NSWorkspace.shared.icon(forFile: photoshopURL.path)
-            icon.size = NSSize(width: 16, height: 16)
-            photoshopItem.image = icon
-            menu.addItem(photoshopItem)
-        }
-
-        if onQuickLook != nil {
-            let quickLookItem = actionItem(title: menuTitles.quickLook, action: #selector(quickLookAsset))
-            quickLookItem.isEnabled = assetURL != nil
-            menu.addItem(quickLookItem)
-        }
-
-        if !isDeleted, onRename != nil {
-            let renameItem = actionItem(title: menuTitles.rename, action: #selector(renameAsset))
-            renameItem.isEnabled = assetURL != nil
-            menu.addItem(renameItem)
-        }
-
-        menu.addItem(.separator())
-        if isDeleted {
-            menu.addItem(actionItem(title: menuTitles.restore, action: #selector(restore)))
-        } else {
-            let compareItem = actionItem(title: compareMenuTitle, action: #selector(addToCompareTray))
-            // Only images compare.
-            compareItem.isEnabled = assetURL.map { LightboxAsset.isImageName($0.lastPathComponent) } ?? false
-            menu.addItem(compareItem)
-
-        }
-
-        let revealItem = actionItem(title: menuTitles.showInFinder, action: #selector(revealInFinder))
-        revealItem.isEnabled = canRevealInFinder
-        menu.addItem(revealItem)
-
-        if !isDeleted {
-            menu.addItem(.separator())
-
-            let tagItem = NSMenuItem()
-            let tagView = ColorTagMenuView(
-                selectedTags: Set(assetTags),
-                onToggleTag: { [weak self] tag in
-                    guard let self, self.isInteractionEnabled else { return }
-                    self.onToggleTag(tag)
-                }
-            )
-            tagView.frame = NSRect(origin: .zero, size: tagView.intrinsicContentSize)
-            tagItem.view = tagView
-            menu.addItem(tagItem)
-        }
-
-        if !isDeleted {
-            menu.addItem(.separator())
-            menu.addItem(actionItem(title: menuTitles.moveToTrash, action: #selector(moveToTrash)))
-        }
+        actions.append(to: menu, url: assetURL, tags: assetTags, deleted: isDeleted,
+                       canReveal: canRevealInFinder, canRename: onRename != nil, canQuickLook: onQuickLook != nil)
         NSMenu.popUpContextMenu(menu, with: event, for: self)
     }
 
-    private func actionItem(title: String, action: Selector) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
-        item.target = self
-        return item
-    }
-
-    private func openWithMenu(for url: URL) -> NSMenu {
-        let submenu = NSMenu()
-        submenu.autoenablesItems = false
-
-        let defaultApplicationURL = NSWorkspace.shared.urlForApplication(toOpen: url)
-        if let defaultApplicationURL {
-            submenu.addItem(applicationMenuItem(defaultApplicationURL, isDefault: true))
-            submenu.addItem(.separator())
+    func performMenuAction(_ action: AssetContextMenu.Action) {
+        guard isInteractionEnabled else { return }
+        switch action {
+        case .copy: onCopy()
+        case .share: onShare(self)
+        case .openWith(let url): onOpenWith(url)
+        case .quickLook: onQuickLook?()
+        case .rename: onRename?()
+        case .restore: onRestore()
+        case .compare: onAddToCompareTray()
+        case .reveal: onRevealInFinder()
+        case .toggleTag(let tag): onToggleTag(tag)
+        case .trash: onMoveToTrash()
         }
-
-        let applications = NSWorkspace.shared.urlsForApplications(toOpen: url)
-            .filter { applicationURL in
-                guard let defaultApplicationURL else { return true }
-                return applicationURL.standardizedFileURL.path != defaultApplicationURL.standardizedFileURL.path
-            }
-            .sorted { lhs, rhs in
-                applicationName(for: lhs).localizedStandardCompare(applicationName(for: rhs)) == .orderedAscending
-            }
-
-        for applicationURL in applications {
-            submenu.addItem(applicationMenuItem(applicationURL, isDefault: false))
-        }
-
-        if !applications.isEmpty {
-            submenu.addItem(.separator())
-        }
-
-        submenu.addItem(actionItem(title: menuTitles.other, action: #selector(openWithOtherApplication)))
-        return submenu
-    }
-
-    private func applicationMenuItem(_ applicationURL: URL, isDefault: Bool) -> NSMenuItem {
-        let title = isDefault
-            ? "\(applicationName(for: applicationURL)) (\(menuTitles.defaultApp))"
-            : applicationName(for: applicationURL)
-        let item = actionItem(title: title, action: #selector(openWithSelectedApplication(_:)))
-        item.representedObject = applicationURL
-        let icon = NSWorkspace.shared.icon(forFile: applicationURL.path)
-        icon.size = NSSize(width: 18, height: 18)
-        item.image = icon
-        return item
-    }
-
-    private func applicationName(for applicationURL: URL) -> String {
-        let displayName = FileManager.default.displayName(atPath: applicationURL.path)
-        if displayName.hasSuffix(".app") {
-            return String(displayName.dropLast(4))
-        }
-        return displayName
-    }
-
-    @objc private func restore() {
-        guard isInteractionEnabled else { return }
-        onRestore()
-    }
-
-    @objc private func moveToTrash() {
-        guard isInteractionEnabled else { return }
-        onMoveToTrash()
-    }
-
-    @objc private func revealInFinder() {
-        guard isInteractionEnabled else { return }
-        onRevealInFinder()
-    }
-
-    @objc private func renameAsset() {
-        guard isInteractionEnabled else { return }
-        onRename?()
-    }
-
-    @objc private func quickLookAsset() {
-        guard isInteractionEnabled else { return }
-        onQuickLook?()
-    }
-
-    @objc private func openWithSelectedApplication(_ item: NSMenuItem) {
-        guard isInteractionEnabled else { return }
-        onOpenWith(item.representedObject as? URL)
-    }
-
-    @objc private func openWithOtherApplication() {
-        guard isInteractionEnabled else { return }
-        onOpenWith(nil)
-    }
-
-    @objc private func copyAsset() {
-        guard isInteractionEnabled else { return }
-        onCopy()
-    }
-
-    @objc private func shareAsset() {
-        guard isInteractionEnabled else { return }
-        onShare(self)
-    }
-
-    @objc private func addToCompareTray() {
-        guard isInteractionEnabled else { return }
-        onAddToCompareTray()
     }
 }

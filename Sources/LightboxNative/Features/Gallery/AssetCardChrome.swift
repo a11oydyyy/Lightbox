@@ -3,12 +3,14 @@ import SwiftUI
 
 struct CompareTrayMembershipBadge: View {
     var label: String
+    var compact = false
 
     var body: some View {
         Text(label)
-            .font(.system(size: 10, weight: .bold))
+            .font(.system(size: compact ? 8 : 10, weight: .bold))
+            .monospacedDigit()
             .foregroundStyle(.primary.opacity(0.82))
-            .frame(width: 22, height: 22)
+            .frame(width: compact ? 14 : 22, height: compact ? 14 : 22)
             .background(.ultraThinMaterial.opacity(0.72), in: Circle())
             .overlay {
                 Circle()

@@ -116,18 +116,14 @@ struct CompareTrayThumbnail: View {
         ZStack(alignment: .topTrailing) {
             AssetImageView(asset: asset, quality: .thumbnailFast)
                 .frame(width: 28, height: 28)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: RadiusTokens.card, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: RadiusTokens.card, style: .continuous)
                         .stroke(.white.opacity(0.35), lineWidth: 0.7)
                 }
                 .shadow(color: .black.opacity(0.14), radius: 3, y: 1)
                 .overlay(alignment: .bottomLeading) {
-                    Text(label)
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(LightboxColorTokens.primaryText)
-                        .frame(width: 14, height: 14)
-                        .background(.ultraThinMaterial.opacity(0.80), in: Circle())
+                    CompareTrayMembershipBadge(label: label, compact: true)
                         .padding(2)
                 }
 
@@ -148,7 +144,7 @@ struct CompareTrayThumbnail: View {
             .offset(x: 4, y: -4)
             .help(appState.localized(.remove))
         }
-        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: RadiusTokens.card, style: .continuous))
         .help(asset.originalName)
     }
 }

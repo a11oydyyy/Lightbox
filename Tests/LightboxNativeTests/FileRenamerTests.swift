@@ -418,3 +418,27 @@ final class FakeTrash: @unchecked Sendable {
     let libraryEntry = LibraryFolderEntry(sourceID: library.id, url: work, rootURL: root)
     #expect(!state.canRenameFolder(libraryEntry))
 }
+
+@MainActor
+@Test func fileRenameInvalidatesCachedSiblingTabInSameFolder() async throws {
+    let work = FileManager.default.temporaryDirectory.appendingPathComponent("LightboxRenameTabs-\(UUID())")
+    try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: work) }
+    let old = work.appendingPathComponent("before.png")
+    let new = work.appendingPathComponent("after.png")
+    try Data([1]).write(to: old)
+    let tab = LightboxTab(source: .favorites(rootURL: work), folderURL: work)
+    let defaults = try #require(LightboxTestUserDefaults())
+    LightboxTabStore.save(tabs: [tab], activeTabID: tab.id, defaults: defaults)
+    let state = makeTestAppState(libraryDefaults: defaults)
+    await state.libraryLoadTask?.value
+    state.duplicateTab(tab.id)
+    await state.libraryLoadTask?.value
+    try #require(state.tabSession.cachedContent(for: tab.id) != nil)
+    try FileManager.default.moveItem(at: old, to: new)
+    state.applyRenameMoves([FileRenameMove(from: old, to: new)])
+    #expect(state.tabSession.cachedContent(for: tab.id) == nil)
+    state.selectTab(tab.id)
+    await state.libraryLoadTask?.value
+    #expect(state.activeAssets.map(\.originalName) == ["after.png"])
+}

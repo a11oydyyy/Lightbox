@@ -122,9 +122,7 @@ struct SortDirectionButton: View {
     }
 }
 
-/// One filter's choices as equal segments that fill the row, with the scope
-/// toggle's selected capsule. Native segmented controls keep their fitted
-/// width, which left every row ending somewhere else.
+/// 同列選項等寬，選中項使用 FilterSegmentThumb。
 struct FilterSegmentRow<Option: Hashable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var selectionNamespace

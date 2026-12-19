@@ -110,6 +110,13 @@ extension AppState {
     /// refresh then matches them by their new paths.
     func applyRenameMoves(_ moves: [FileRenameMove]) {
         guard !moves.isEmpty else { return }
+        // 其他分頁可能快取同目錄或上層的遞迴搜尋結果。比對完整路徑元件，避開同前綴的兄弟目錄。
+        let directories = Set(moves.flatMap { [$0.from, $0.to] }.map { $0.deletingLastPathComponent().standardizedFileURL.path })
+        let affected = tabs.filter { tab in
+            let path = tab.folderURL.standardizedFileURL.path
+            return directories.contains(path) || directories.contains { $0.hasPrefix(path == "/" ? "/" : path + "/") }
+        }
+        tabSession.forgetContent(of: Set(affected.map(\.id)))
         let targets = Dictionary(moves.map { (LightboxAsset.stableID(originalName: $0.from.lastPathComponent, sourceURL: $0.from), $0.to) },
                                  uniquingKeysWith: { first, _ in first })
         var newIDs: [LightboxAsset.ID: LightboxAsset.ID] = [:]

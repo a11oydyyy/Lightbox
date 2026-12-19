@@ -425,7 +425,12 @@ extension AppState {
     }
 
     func copyToClipboard(_ asset: LightboxAsset) {
-        let urls = operationTargetAssets(fallback: asset).compactMap(\.sourceURL)
+        copyFilesToClipboard(operationTargetAssets(fallback: asset))
+    }
+
+    func copyFilesToClipboard(_ files: [LightboxAsset]) {
+        let urls = files.compactMap(\.sourceURL)
+        guard !urls.isEmpty else { return }
         withExistingFileURLs(urls) { _, existing in ImageClipboardWriter.copyImages(at: existing) }
     }
 

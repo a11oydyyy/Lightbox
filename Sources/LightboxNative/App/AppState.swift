@@ -331,6 +331,7 @@ final class AppState: ObservableObject {
             scheduleSearch()
             rebuildActiveAssets()
             rebuildActiveFolderEntries()
+            reconcileSearchSelection()
             captureActiveTabState()
         }
     }

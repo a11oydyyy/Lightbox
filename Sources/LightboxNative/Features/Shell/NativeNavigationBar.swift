@@ -4,7 +4,7 @@ import SwiftUI
 
 /// All primary header hit targets live in the same AppKit titlebar accessory view.
 @MainActor
-final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValidation, NSGestureRecognizerDelegate, NSPopoverDelegate {
+final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValidation, NSPopoverDelegate {
     private let appState: AppState
     private let back = HeaderIconButton()
     private let forward = HeaderIconButton()
@@ -16,7 +16,6 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
     private var filterClosingClick: Int?
     private var shownFilterSymbol = "line.3.horizontal.decrease"
     private let titleButton = HeaderIconButton()
-    private lazy var locationDoubleClick = NSClickGestureRecognizer(target: self, action: #selector(zoomLocation))
     private let activity = NSView()
     private let activityLabel = NativeProgressLabel()
     private let noticeButton = HeaderIconButton()
@@ -135,10 +134,6 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         transferHost.sizingOptions = []
         addSubview(selectionHost)
         addSubview(transferHost)
-        locationDoubleClick.numberOfClicksRequired = 2
-        locationDoubleClick.delaysPrimaryMouseButtonEvents = true
-        locationDoubleClick.delegate = self
-        addGestureRecognizer(locationDoubleClick)
         refresh()
     }
 
@@ -179,7 +174,7 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
 
     // 原生標題列與下方拖曳區共用相同的右鍵選單。
     private func showHeaderContextMenu(for event: NSEvent) -> Bool {
-        guard !isHidden, let window, event.window === window,
+        guard !isHidden, !appState.hasActiveOverlay, let window, event.window === window,
               event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
         else { return false }
         let screenPoint = window.convertPoint(toScreen: event.locationInWindow)
@@ -285,37 +280,9 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
     }
 
     override func mouseUp(with event: NSEvent) {
-        // The titlebar gesture has already handled a double-click. Forwarding
-        // its delayed mouse-up invokes the titlebar's fallback zoom a second time.
+        // 標題列空白處的雙擊縮放交給 AppKit，只轉送單擊。
         guard event.clickCount < 2 else { return }
         super.mouseUp(with: event)
-    }
-
-    func gestureRecognizer(_ gestureRecognizer: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
-        guard gestureRecognizer === locationDoubleClick, event.window === window,
-              lastChromeVisible != false, !appState.hasActiveOverlay, !showsSelection,
-              !editingPath, !searching, !event.modifierFlags.contains(.control),
-              event.type == .leftMouseDown || event.type == .leftMouseUp else { return false }
-        let point = convert(event.locationInWindow, from: nil)
-        let titleFrame = titleButton.isHidden ? NSRect.zero : titleButton.frame
-        let pathFrame = ancestors.isHidden ? NSRect.zero : ancestors.frame
-        let activityFrame = activity.isHidden ? NSRect.zero : activity.frame
-        // The notice's button takes its own clicks at once.
-        if !activity.isHidden, !noticeButton.isHidden,
-           noticeButton.bounds.contains(noticeButton.convert(event.locationInWindow, from: nil)) { return false }
-        return [titleFrame, pathFrame, activityFrame].contains { !$0.isEmpty && $0.contains(point) }
-    }
-
-    func gestureRecognizer(_ gestureRecognizer: NSGestureRecognizer, shouldBeRequiredToFailBy otherGestureRecognizer: NSGestureRecognizer) -> Bool {
-        guard gestureRecognizer === locationDoubleClick, let otherView = otherGestureRecognizer.view else { return false }
-        // Delay the ancestor titlebar gesture as well as the control's own gesture.
-        // One recognized double-click must produce exactly one window action.
-        return isDescendant(of: otherView) || otherView.isDescendant(of: self)
-    }
-
-    @objc private func zoomLocation() {
-        guard let window, !window.styleMask.contains(.fullScreen) else { return }
-        window.performZoom(nil)
     }
 
     private func updateChromeVisibility(_ visible: Bool) {
@@ -337,6 +304,7 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         if lastActiveTabID != appState.activeTabID {
             lastActiveTabID = appState.activeTabID
             cancelPathEditing()
+            if appState.searchText.isEmpty { closeSearch() }
         }
         let path = startPage ? "" : appState.currentFolderURL.path
         let pathChanged = path != lastPath
@@ -354,7 +322,7 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         titleButton.title = startPage ? appState.localized(.newTab) : appState.isViewingTrash ? appState.localized(.trash) : folderTitle
         titleButton.contentTintColor = .labelColor
         activityLabel.font = titleButton.font
-        titleButton.toolTip = path
+        titleButton.toolTip = appState.isViewingTrash ? nil : path
         titleButton.setAccessibilityLabel(titleButton.title)
         updateActivity(appState.navigationActivityText, notice: appState.headerNotice)
         if breadcrumbsChanged {
@@ -380,11 +348,9 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
             }
             titleButton.menu = menu
         }
-        if startPage {
-            titleButton.menu = nil
-            closeSearch()
-        }
-        titleButton.isEnabled = !startPage && appState.navigationActivityText == nil
+        if startPage || appState.isViewingTrash { titleButton.menu = nil }
+        if startPage { closeSearch() }
+        titleButton.isEnabled = !startPage && appState.canEditFolderPath && appState.navigationActivityText == nil
         ancestors.toolTip = path
         ancestors.setAccessibilityLabel(appState.localized(.path))
         editor.placeholderString = appState.localized(.folderPathPlaceholder)
@@ -543,31 +509,35 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         let filterX = (searching ? right - searchWidth - 4 : right - 34) - filterWidth
         place(filterButton, at: NSRect(x: filterX, y: 6, width: LightboxControlMetrics.iconButtonSize, height: LightboxControlMetrics.iconButtonSize), animated: animated)
         let rightEdge = filterX - 12
-        let halfWidth = max(20, min(center - leftEdge, rightEdge - center))
+        let available = max(0, rightEdge - leftEdge)
+        // 先保持圖庫中線。搜尋展開且兩側空間不對稱時，長路徑才向空側延伸。
+        let halfWidth = max(0, min(center - leftEdge, rightEdge - center))
         let location = NSRect(x: center - halfWidth, y: 0, width: halfWidth * 2, height: 44)
-        let editorMax = min(location.width, 560)
+        func locationX(_ width: CGFloat) -> CGFloat {
+            max(leftEdge, min(center - width / 2, rightEdge - width))
+        }
+        let editorMax = min(available, 560)
         let titleWidth = min(editorMax, ceil((titleButton.title as NSString).size(withAttributes: [
             .font: titleButton.font ?? NSFont.systemFont(ofSize: 14, weight: .semibold)
         ]).width) + 20)
-        let titleFrame = NSRect(x: center - titleWidth / 2, y: ancestors.pathItems.isEmpty ? 10 : 0, width: titleWidth, height: 23)
+        let titleFrame = NSRect(x: locationX(titleWidth), y: ancestors.pathItems.isEmpty ? 10 : 0, width: titleWidth, height: 23)
         place(titleButton, at: titleFrame, animated: animated)
         // Give progress its full text width instead of the symmetric title limit.
-        let available = max(0, rightEdge - leftEdge)
         let buttonWidth = noticeButton.isHidden ? 0 : min(available, ceil(noticeButton.intrinsicContentSize.width) + 12)
         let gap = buttonWidth > 0 ? min(4, available - buttonWidth) : 0
         activityLabel.availableWidth = floor(available - buttonWidth - gap)
         let labelWidth = min(activityLabel.availableWidth, ceil(activityLabel.intrinsicContentSize.width))
         let activityWidth = labelWidth + gap + buttonWidth
-        let activityX = max(leftEdge, min(center - activityWidth / 2, rightEdge - activityWidth))
+        let activityX = locationX(activityWidth)
         place(activity, at: NSRect(x: activityX, y: ancestors.pathItems.isEmpty ? 10 : 0, width: activityWidth, height: 23), animated: animated)
         let labelFrame = NSRect(x: 0, y: 2, width: labelWidth, height: 19)
         if activityLabel.frame != labelFrame { activityLabel.frame = labelFrame }
         let buttonFrame = NSRect(x: labelWidth + gap, y: 0, width: buttonWidth, height: 23)
         if noticeButton.frame != buttonFrame { noticeButton.frame = buttonFrame }
-        let fittingStart = crumbStart(fitting: location.width)
+        let fittingStart = crumbStart(fitting: available)
         if fittingStart != shownCrumbStart { showCrumbs(from: fittingStart) }
-        let ancestorWidth = min(location.width, ancestors.pathItems.reduce(CGFloat(0)) { $0 + Self.crumbWidth($1.title) })
-        place(ancestors, at: NSRect(x: center - ancestorWidth / 2, y: 23, width: ancestorWidth, height: 19), animated: animated)
+        let ancestorWidth = min(available, ancestors.pathItems.reduce(CGFloat(0)) { $0 + Self.crumbWidth($1.title) })
+        place(ancestors, at: NSRect(x: locationX(ancestorWidth), y: 23, width: ancestorWidth, height: 19), animated: animated)
         // The path editor hugs its text, centered on the title's axis. The
         // field itself keeps the widest width, so only the fill around it grows.
         let editorText = editor.currentEditor()?.string ?? editor.stringValue
@@ -590,7 +560,7 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
             && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         hasLaidOutControls = true
         setPresented(locationSlot, !selecting && !editingPath, animated: fades)
-        layoutPathField(collapsed: titleFrame, expanded: NSRect(x: center - editorWidth / 2, y: titleFrame.minY, width: editorWidth, height: titleFrame.height),
+        layoutPathField(collapsed: titleFrame, expanded: NSRect(x: locationX(editorWidth), y: titleFrame.minY, width: editorWidth, height: titleFrame.height),
                         presented: !selecting && editingPath, animated: fades)
         setPresented(selectionHost, selecting, animated: fades)
         setPresented(search, !searching && !appState.isShowingStartPage, animated: fades)
@@ -731,6 +701,7 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         appState.openSidebarFolder(url)
     }
     @objc private func beginPathEditing() {
+        guard appState.canEditFolderPath else { return }
         pathSubmissionTask?.cancel()
         appState.cancelPendingFolderPath()
         pathEditingSession = UUID()
@@ -746,8 +717,8 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         editor.selectText(nil)
     }
     @objc private func showSearch() {
+        guard appState.canFocusSearch else { return }
         appState.galleryKeyboardFocusID = nil
-        if showsSelection { appState.clearSelection() }
         searching = true
         editingPath = false
         needsLayout = true

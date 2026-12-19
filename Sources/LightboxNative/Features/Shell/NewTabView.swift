@@ -186,7 +186,7 @@ struct NewTabView: View {
                     Text(failed ? appState.noticeText.folderUnavailable
                          : (url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath)
                         .font(.system(size: 11))
-                        .foregroundStyle(failed ? Color.red : LightboxColorTokens.glyph)
+                        .foregroundStyle(failed ? Color.red : LightboxColorTokens.mutedText)
                 }
                 .lineLimit(1)
                 .truncationMode(.middle)

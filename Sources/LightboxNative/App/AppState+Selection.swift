@@ -142,6 +142,22 @@ extension AppState {
         selectionAnchorID = nil
     }
 
+    /// 只在新查詢的結果穩定後修剪。分頁復原與分批掃描期間，空結果不代表檔案已消失。
+    func reconcileSearchSelection() {
+        guard !isApplyingTabState, searchStatus?.isSearching != true,
+              !(attributeFilter.needsMetadataPass && searchStatus?.isLoadingMetadata == true) else { return }
+        let visible = activeAssetIDs
+        let kept = selectedAssetIDs.intersection(visible)
+        if kept != selectedAssetIDs { selectedAssetIDs = kept }
+        if let id = selectedAssetID, !visible.contains(id) {
+            selectedAssetID = firstVisibleID(in: kept)
+        }
+        if let anchor = selectionAnchorID, !visible.contains(anchor) {
+            selectionAnchorID = firstVisibleID(in: kept)
+        }
+        if let focus = galleryKeyboardFocusID, !visible.contains(focus) { galleryKeyboardFocusID = nil }
+    }
+
     func removeDetachedSelection() {
         if usesRecursiveResults, searchResultAssets == nil {
             return

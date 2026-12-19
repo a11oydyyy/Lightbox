@@ -118,12 +118,7 @@ private struct ViewModeToggle: View {
                 .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
                 .frame(width: 30, height: 24)
                 .bottomSelection(isSelected)
-                // The same filled capsule as Include Subfolders while on, so
-                // the bar has one way of saying "selected".
-                .background {
-                    if isSelected { Capsule(style: .continuous).fill(Color.primary.opacity(0.1)) }
-                }
-                .contentShape(Capsule(style: .continuous))
+                .bottomToggleSurface(isSelected)
         }
         .buttonStyle(LightboxButtonHoverStyle(shape: Capsule(style: .continuous)))
         .help(title)
@@ -155,10 +150,7 @@ private struct SubfolderScopeButton: View {
             // Words need more than a weight change to read as on: a filled
             // capsule, and secondary (not the icons' tertiary) when off.
             .foregroundStyle(isOn ? HierarchicalShapeStyle.primary : .secondary)
-            .background {
-                if isOn { Capsule(style: .continuous).fill(Color.primary.opacity(0.1)) }
-            }
-                .contentShape(Capsule(style: .continuous))
+            .bottomToggleSurface(isOn)
         }
         .buttonStyle(LightboxButtonHoverStyle(shape: Capsule(style: .continuous)))
         .help(appState.localized(.includeSubfoldersHelp))
@@ -394,10 +386,14 @@ extension View {
         modifier(BottomControlGlassModifier(shape: shape))
     }
 
-    /// A selected icon in the bar is filled and drawn in primary (black over
-    /// light glass, white over dark); the others are outlines in tertiary. No
-    /// capsule behind it: the icon itself says it is on. Its symbol needs a
-    /// `.fill` variant, hence the list's `rectangle.grid.1x2`.
+    /// 底部檢視切換與子資料夾開關共用選取底色。
+    fileprivate func bottomToggleSurface(_ selected: Bool) -> some View {
+        background {
+            if selected { Capsule(style: .continuous).fill(Color.primary.opacity(0.1)) }
+        }
+        .contentShape(Capsule(style: .continuous))
+    }
+
     func bottomSelection(_ isSelected: Bool) -> some View {
         symbolVariant(isSelected ? .fill : .none)
             .foregroundStyle(isSelected ? HierarchicalShapeStyle.primary : .tertiary)
