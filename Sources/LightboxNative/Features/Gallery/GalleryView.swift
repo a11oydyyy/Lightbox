@@ -415,14 +415,14 @@ private struct GalleryContentView: View {
             .animation(MotionTokens.ifAllowed(MotionTokens.standard, reduceMotion: reduceMotion), value: showsEmptyState)
         }
         .onAppear {
-            appState.setPreviewSpaceAssetFrameProvider { [scrollGeometry] in scrollGeometry.previewFrames }
+            appState.setPreviewSpaceAssetFrameProvider(owner: scrollGeometry) { [scrollGeometry] in scrollGeometry.previewFrames }
         }
         .onDisappear {
             frameUpdateCoordinator.cancel()
             masonryColumnCache.removeAll()
             masonryPlacementCache.removeAll()
             scrollGeometry.clear()
-            appState.setPreviewSpaceAssetFrameProvider(nil)
+            appState.releasePreviewFrames(ownedBy: scrollGeometry)
         }
     }
 

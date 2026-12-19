@@ -613,6 +613,7 @@ final class AppState: ObservableObject {
     var previewAssetSnapshot: LightboxAsset?
     var pendingPreviewStepAssetID: LightboxAsset.ID?
     var storedPreviewSpaceAssetFrames: [LightboxAsset.ID: CGRect] = [:]
+    weak var previewFrameOwner: AnyObject?
     var previewSpaceAssetFrameProvider: (() -> [LightboxAsset.ID: CGRect])?
     /// The corner radius of the thumbnails the provider's frames belong to.
     var previewSourceCornerRadius: CGFloat = RadiusTokens.card

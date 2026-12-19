@@ -43,11 +43,18 @@ extension AppState {
 
     /// `cornerRadius` is the thumbnails' on screen: the preview opens from
     /// and closes into that shape.
-    func setPreviewSpaceAssetFrameProvider(cornerRadius: CGFloat = RadiusTokens.card,
+    func setPreviewSpaceAssetFrameProvider(owner: AnyObject? = nil, cornerRadius: CGFloat = RadiusTokens.card,
                                            _ provider: (() -> [LightboxAsset.ID: CGRect])?) {
+        previewFrameOwner = owner
         previewSpaceAssetFrameProvider = provider
         previewSourceCornerRadius = provider == nil ? RadiusTokens.card : cornerRadius
         if provider == nil { storedPreviewSpaceAssetFrames = [:] }
+    }
+
+    /// 切換檢視時，新檢視可能先掛載。離場的檢視只能移除自己提供的位置。
+    func releasePreviewFrames(ownedBy owner: AnyObject) {
+        guard previewFrameOwner === owner else { return }
+        setPreviewSpaceAssetFrameProvider(nil)
     }
 
     func previewSpaceFrame(for assetID: LightboxAsset.ID) -> CGRect? {

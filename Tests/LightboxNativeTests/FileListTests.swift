@@ -164,3 +164,29 @@ private final class OpenedURLs {
     state.setPreviewSpaceAssetFrameProvider(nil)
     #expect(state.previewSourceCornerRadius == RadiusTokens.card)
 }
+
+@MainActor
+@Test func outgoingListCannotClearIncomingGridPreviewFrames() {
+    let state = makeTestAppState()
+    state.galleryViewMode = .list
+    let list = FileListCoordinator(appState: state)
+    let table = FileListTableView()
+    list.update(table, appState: state)
+    #expect(state.previewSourceCornerRadius == FileListMetrics.thumbnailRadius)
+    state.galleryViewMode = .grid
+    let frame = CGRect(x: 12, y: 80, width: 110, height: 140)
+    let grid = GalleryScrollGeometry()
+    state.setPreviewSpaceAssetFrameProvider(owner: grid) { ["selected": frame] }
+    list.update(table, appState: state)
+    list.releaseFrameProvider()
+    #expect(state.previewSpaceFrame(for: "selected") == frame)
+    #expect(state.previewSourceCornerRadius == RadiusTokens.card)
+
+    state.galleryViewMode = .list
+    list.update(table, appState: state)
+    state.releasePreviewFrames(ownedBy: grid)
+    #expect(state.previewFrameOwner === list)
+    #expect(state.previewSourceCornerRadius == FileListMetrics.thumbnailRadius)
+    list.releaseFrameProvider()
+    #expect(state.previewSpaceAssetFrameProvider == nil)
+}

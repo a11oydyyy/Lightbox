@@ -112,12 +112,15 @@ private func findTable(_ view: NSView) -> FileListTableView? {
     let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 980, height: 732),
                           styleMask: .borderless, backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
+    window.alphaValue = 0
+    window.ignoresMouseEvents = true
     window.contentView = host
+    window.orderBack(nil)
     defer { state.closePreview(); window.close() }
-    func settle() async throws {
-        for _ in 0..<35 { host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(12)) }
-    }
-    try await settle()
+    try #require(await waitForLightboxState(timeout: .seconds(5)) {
+        host.layoutSubtreeIfNeeded()
+        return findTable(host)?.numberOfRows == state.activeAssets.count
+    })
     let table = try #require(findTable(host))
     let row = table.numberOfRows - 3
     table.scrollRowToVisible(row)
@@ -125,7 +128,11 @@ private func findTable(_ view: NSView) -> FileListTableView? {
     window.makeFirstResponder(table)
     let selected = try #require(state.selectedAssetID)
     withAnimation(MotionTokens.standard) { state.galleryViewMode = .grid }
-    try await settle()
+    try #require(await waitForLightboxState(timeout: .seconds(5)) {
+        host.layoutSubtreeIfNeeded()
+        return window.firstResponder is AssetInteractionView
+            && state.previewSpaceFrame(for: selected)?.intersects(host.bounds) == true
+    })
     let card = try #require(window.firstResponder as? AssetInteractionView, "responder: \(String(describing: window.firstResponder))")
     let frame = try #require(state.previewSpaceFrame(for: selected))
     #expect(frame.intersects(host.bounds))

@@ -193,6 +193,22 @@ import SQLite3
     #expect(appState.fileTransferProgress?.failedCount == 0)
 }
 
+// 在同一個主執行緒回合完成，避免把背景執行緒的排程延遲算成傳輸時間。
+@MainActor
+@Test func completedTransferBeforeAppearanceDelayNeverShowsProgress() async throws {
+    let state = makeTestAppState()
+    var progress = FileTransferProgress(requestID: UUID(), operation: .copy, phase: .active,
+        completedCount: 0, totalCount: 1, failedCount: 0, currentName: "rose.jpg")
+    state.fileTransfers.onProgressChange(progress)
+    #expect(!state.showsTransferProgress)
+    progress.phase = .completed
+    progress.completedCount = 1
+    state.fileTransfers.onProgressChange(progress)
+    #expect(!state.showsTransferProgress)
+    try await Task.sleep(for: WorkMotion.appearDelay + .milliseconds(50))
+    #expect(!state.showsTransferProgress)
+}
+
 // Transfer progress ticks reach the header through BackgroundActivityState;
 // the app state publishes only when a transfer starts or finishes.
 @MainActor
@@ -226,7 +242,6 @@ import SQLite3
     #expect(appState.enqueueFileTransfer(sourceURLs: [source], to: targetTabID, operation: .copy))
     #expect(await waitForLightboxState { appState.fileTransferProgress?.phase == .completed })
     #expect(activityChanges >= ticks)
-    #expect(!appState.showsTransferProgress)
     // Previously each tick republished the app state three times.
     #expect(appStateChanges < 10, "app state published \(appStateChanges) times")
 }

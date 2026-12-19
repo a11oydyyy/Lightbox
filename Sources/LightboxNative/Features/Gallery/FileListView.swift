@@ -199,7 +199,6 @@ final class FileListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
     private var shownNudges: [String: Int]?
     private var hadOverlay = false
     private weak var table: NSTableView?
-    private var providesFrames = false
 
     private struct ContentToken: Equatable {
         var revision: Int
@@ -328,20 +327,15 @@ final class FileListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         }
     }
 
-    /// The grid hands its frame provider back when it goes away, which can
-    /// come after the list appears; take it whenever it is free.
     private func claimFrameProvider() {
-        guard appState.previewSpaceAssetFrameProvider == nil else { return }
-        appState.setPreviewSpaceAssetFrameProvider(cornerRadius: FileListMetrics.thumbnailRadius) { [weak self] in
+        guard appState.galleryViewMode == .list, appState.previewFrameOwner !== self else { return }
+        appState.setPreviewSpaceAssetFrameProvider(owner: self, cornerRadius: FileListMetrics.thumbnailRadius) { [weak self] in
             self?.previewFrames() ?? [:]
         }
-        providesFrames = true
     }
 
     func releaseFrameProvider() {
-        guard providesFrames else { return }
-        providesFrames = false
-        appState.setPreviewSpaceAssetFrameProvider(nil)
+        appState.releasePreviewFrames(ownedBy: self)
     }
 
     /// The row thumbnails on screen, in the preview's space (the window's
