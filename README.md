@@ -65,11 +65,10 @@
 
 ### Sort and filter without the clutter
 
-<img src=".github/media/sort-filter.gif" alt="The Sort and Filter panel, and an active filter appearing as a small chip beside the bottom bar">
-
 - Sort by name, date added, size, kind, dimensions or tags
 - Filter by kind (photos, RAW, videos, documents), orientation, long edge, date added, file size and Camera Raw state, and by Finder color tag
-- Active filters appear as a small chip you can clear with one click; search by file name across subfolders
+- Open Sort & Filter next to Search in the title bar. The button fills in when filters are active.
+- Search by file name across subfolders. Click the folder title to enter a path.
 
 ### Organize files like Finder — with undo
 
