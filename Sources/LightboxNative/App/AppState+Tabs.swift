@@ -131,6 +131,18 @@ extension AppState {
         NSPasteboard.general.setString(tabPath(tab), forType: .string)
     }
 
+    /// Start pages and the trash have no folder to pin.
+    func canPinTabFolder(_ tab: LightboxTab) -> Bool {
+        !tab.isStartPage && tab.filter != .trash
+    }
+
+    /// Pins or unpins the folder a tab shows; the tab itself stays as it is.
+    func toggleTabFolderPin(_ tabID: UUID) {
+        captureActiveTabState()
+        guard let tab = tabs.first(where: { $0.id == tabID }), canPinTabFolder(tab) else { return }
+        togglePinFolderURL(tab.folderURL)
+    }
+
     func revealTabInFinder(_ tabID: UUID) {
         captureActiveTabState()
         guard let tab = tabs.first(where: { $0.id == tabID }), !tab.isStartPage else { return }

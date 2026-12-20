@@ -684,10 +684,12 @@ struct SidebarTabRow: View {
     @LightboxViewState private var hovering = false
     @LightboxViewState private var isPressed = false
     @LightboxViewState private var fileDropTargetID: UUID?
+    @Environment(\.sidebarHoverPreviewPath) private var hoverPreviewPath
     private var active: Bool { appState.activeTabID == tab.id }
+    private var isHighlighted: Bool { hovering || hoverPreviewPath == appState.tabPath(tab) }
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 2) {
             Button { appState.selectTab(tab.id) } label: {
                 HStack(spacing: 8) {
                     SidebarSymbolIcon(symbol: tab.isStartPage ? "plus.square" : "folder", isEmphasized: active, compact: true)
@@ -702,6 +704,11 @@ struct SidebarTabRow: View {
             }
             .buttonStyle(SidebarRowPressStyle(isPressed: $isPressed))
             .accessibilityAddTraits(active ? .isSelected : [])
+            .padding(.trailing, 4)
+
+            if appState.canPinTabFolder(tab) {
+                pinButton
+            }
 
             Button { appState.closeTab(tab.id) } label: {
                 // Same size and column as the section's + button.
@@ -712,19 +719,40 @@ struct SidebarTabRow: View {
             }
             .buttonStyle(LightboxButtonHoverStyle(shape: Circle()))
             // On hover only, the active tab too: at rest the list is names alone.
-            .opacity(hovering ? 1 : 0)
+            .opacity(isHighlighted ? 1 : 0)
             .help(appState.localized(.closeTab))
             .accessibilityLabel(appState.localized(.closeTab))
         }
         .foregroundStyle(LightboxColorTokens.primaryText)
         .padding(.leading, 8)
         .padding(.trailing, 6)
-        .sidebarRowSurface(isHovering: hovering, isPressed: isPressed, isActive: active, isDropTarget: fileDropTargetID == tab.id)
+        .sidebarRowSurface(isHovering: isHighlighted, isPressed: isPressed, isActive: active, isDropTarget: fileDropTargetID == tab.id)
         .animation(MotionTokens.ifAllowed(MotionTokens.feedback, reduceMotion: reduceMotion), value: active)
         .onHover { hovering = $0 }
         .help(appState.tabPath(tab))
         .contextMenu { TabContextMenu(tab: tab) }
         .onDrop(of: [UTType(exportedAs: LightboxPasteboardTypes.internalAssetDragIdentifier)], delegate: TabAssetDropDelegate(targetTabID: tab.id, fileDropTargetID: $fileDropTargetID, appState: appState))
+    }
+
+    /// Pins the tab's folder, with the same mark as the folder rows.
+    private var pinButton: some View {
+        let isPinned = appState.isFolderPinned(tab.folderURL)
+        let label = appState.localized(isPinned ? .unpinFolder : .pinCurrentPath)
+        return Button {
+            withAnimation(MotionTokens.ifAllowed(MotionTokens.quick, reduceMotion: reduceMotion)) {
+                appState.toggleTabFolderPin(tab.id)
+            }
+        } label: {
+            Image(systemName: isPinned ? "pin.fill" : "pin")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(isPinned ? LightboxColorTokens.secondaryText : LightboxColorTokens.mutedText)
+                .frame(width: SidebarMetrics.accessorySize, height: SidebarMetrics.accessorySize)
+                .contentShape(Circle())
+        }
+        .buttonStyle(LightboxButtonHoverStyle(shape: Circle()))
+        .opacity(isHighlighted ? 1 : 0)
+        .help(label)
+        .accessibilityLabel(label)
     }
 }
 
@@ -795,7 +823,7 @@ private struct SidebarRowSurface: ViewModifier {
 }
 
 extension EnvironmentValues {
-    /// A folder row drawn as hovered, for snapshots that have no pointer.
+    /// A folder or tab row drawn as hovered, for snapshots that have no pointer.
     @Entry var sidebarHoverPreviewPath: String?
 }
 

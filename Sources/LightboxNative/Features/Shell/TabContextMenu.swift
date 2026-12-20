@@ -17,6 +17,11 @@ struct TabContextMenu: View {
             Button(appState.localized(.copyPath)) {
                 appState.copyTabPathToClipboard(tab.id)
             }
+            if appState.canPinTabFolder(tab) {
+                Button(appState.localized(appState.isFolderPinned(tab.folderURL) ? .unpinFolder : .pinCurrentPath)) {
+                    appState.toggleTabFolderPin(tab.id)
+                }
+            }
         }
 
         Divider()

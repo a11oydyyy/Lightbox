@@ -97,6 +97,9 @@ import Testing
     // A nested row with guides passing beside and below it, drawn as hovered.
     host.rootView = sidebar(hovering: documents.path + "/2026/一月/人像")
     try await render("polish-hover")
+    // A tab row offers the pin for its folder.
+    host.rootView = sidebar(hovering: tabs[1].folderURL.path)
+    try await render("polish-tab-hover")
     host.rootView = sidebar()
 
     // A short window scrolled to the middle shows both edge fades.

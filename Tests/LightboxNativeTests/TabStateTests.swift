@@ -57,6 +57,38 @@ import SQLite3
     #expect(state.scrollRestoreGeneration == scroll)
 }
 
+// A tab row pins the folder it shows, active or not, and only folders.
+@Test @MainActor func tabRowPinsTheFolderItShows() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("LightboxTabPin-\(UUID().uuidString)", isDirectory: true)
+    let first = root.appendingPathComponent("first", isDirectory: true)
+    let second = root.appendingPathComponent("second", isDirectory: true)
+    for folder in [first, second] {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+    defer { try? FileManager.default.removeItem(at: root) }
+    let state = makeTestAppState()
+    state.openSidebarFolder(first)
+    let firstTab = state.activeTabID
+    state.openSidebarFolderInNewTab(second)
+    #expect(state.tabs.count == 2)
+
+    for (id, folder) in [(firstTab, first), (state.tabs[1].id, second)] {
+        state.toggleTabFolderPin(id)
+        #expect(await waitForLightboxState { state.isFolderPinned(folder) })
+    }
+    #expect(state.pinnedSidebarSources.count == 2)
+    state.toggleTabFolderPin(firstTab)
+    #expect(!state.isFolderPinned(first) && state.isFolderPinned(second))
+    #expect(state.tabs.count == 2)
+
+    state.newTab()
+    let startPage = try #require(state.tabs.first { $0.isStartPage })
+    #expect(!state.canPinTabFolder(startPage))
+    var trash = state.tabs[0]
+    trash.filter = .trash
+    #expect(!state.canPinTabFolder(trash))
+}
+
 @Test @MainActor func duplicateInactiveTabPreservesItsBrowsingState() {
     let state = makeTestAppState()
     let originalID = state.activeTabID
