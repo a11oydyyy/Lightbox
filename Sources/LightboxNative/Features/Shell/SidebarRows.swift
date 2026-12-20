@@ -686,7 +686,10 @@ struct SidebarTabRow: View {
     @LightboxViewState private var fileDropTargetID: UUID?
     @Environment(\.sidebarHoverPreviewPath) private var hoverPreviewPath
     private var active: Bool { appState.activeTabID == tab.id }
-    private var isHighlighted: Bool { hovering || hoverPreviewPath == appState.tabPath(tab) }
+    private var isHighlighted: Bool {
+        // The path is only built for snapshots.
+        hovering || (hoverPreviewPath != nil && hoverPreviewPath == appState.tabPath(tab))
+    }
 
     var body: some View {
         HStack(spacing: 2) {
