@@ -187,8 +187,10 @@ final class AppState: ObservableObject {
         didSet {
             guard showsOtherFiles != oldValue else { return }
             LightboxSettingsStore.saveShowsOtherFiles(showsOtherFiles, defaults: libraryDefaults)
-            if !showsOtherFiles, [.videos, .documents].contains(attributeFilter.kind) {
-                attributeFilter.kind = .any
+            if !showsOtherFiles {
+                attributeFilter.hideOtherFiles()
+                tabSession.updateAll { $0.attributeFilter.hideOtherFiles() }
+                scheduleTabPersistence()
             }
             restartLibraryMonitor()
             refreshLibrary()
@@ -268,6 +270,8 @@ final class AppState: ObservableObject {
     /// Thumbnail size and slider drag state, observed by the gallery and the
     /// slider alone (see `ThumbnailScaleState`).
     let thumbnailScale = ThumbnailScaleState()
+    /// What the Sort & Filter choice under the pointer would leave.
+    let filterPreview = FilterPreviewState()
     /// Forwards to `thumbnailScale`; never republishes the app state.
     var thumbnailWidth: CGFloat {
         get { thumbnailScale.width }
@@ -292,6 +296,7 @@ final class AppState: ObservableObject {
     }
     @Published var assets: [LightboxAsset] = [] {
         didSet {
+            filterSourceRevision &+= 1
             guard !isApplyingTabState, !isApplyingSearchMetadata else { return }
             rebuildLibraryColorTags()
             rebuildActiveAssets()
@@ -607,9 +612,14 @@ final class AppState: ObservableObject {
     var sortedUnfilteredSnapshot: GalleryContentFilter.SortedSource?
 
     var activeAssetsRevision = 0
+    var filterSourceRevision = 0
     @Published var cachedActiveFolderEntries: [LibraryFolderEntry] = []
     @Published var cachedLibraryColorTags: [MacColorTag] = []
-    var searchResultAssets: [LightboxAsset]?
+    var searchResultAssets: [LightboxAsset]? {
+        didSet {
+            filterSourceRevision &+= 1
+        }
+    }
     var previewAssetSnapshot: LightboxAsset?
     var pendingPreviewStepAssetID: LightboxAsset.ID?
     var storedPreviewSpaceAssetFrames: [LightboxAsset.ID: CGRect] = [:]
@@ -801,6 +811,9 @@ final class AppState: ObservableObject {
             initialActiveTabID = initialTab.id
         }
 
+        if !showsOtherFiles {
+            for index in initialTabs.indices { initialTabs[index].attributeFilter.hideOtherFiles() }
+        }
         let activeInitialTab = initialTabs.first(where: { $0.id == initialActiveTabID }) ?? initialTabs[0]
         // Restore the whole tab before observers start searches or monitors.
         isApplyingTabState = true
@@ -818,6 +831,7 @@ final class AppState: ObservableObject {
         currentFolderURL = initialFolderURL
         selectedFilter = activeInitialTab.filter
         searchText = activeInitialTab.searchText
+        attributeFilter = activeInitialTab.attributeFilter
         sortField = activeInitialTab.sortField
         sortDirection = activeInitialTab.sortDirection
         restoreFolderSort(resetUnconfigured: false)

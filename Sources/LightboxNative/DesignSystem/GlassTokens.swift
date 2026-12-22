@@ -29,9 +29,9 @@ enum GlassTokens {
     /// dark photos, so what sits on it uses hierarchical (adaptive) styles.
     static let floatingCapsuleTintOpacity: Double = 0.6
 
-    /// Gallery popovers: canvas over the popover's glass. Their small gray
+    /// Gallery popovers: `popover` over the system's glass. Their small gray
     /// labels sit right over photos, so they need more than the capsules.
-    static let popoverTintOpacity: Double = 0.88
+    static let popoverTintOpacity: Double = 0.94
 
     static func floatingCapsuleShadowOpacity(_ glassOpacity: Double) -> Double {
         // System glass draws its own depth on macOS 26 and later.
@@ -67,9 +67,9 @@ struct GlassGroup<Content: View>: View {
 }
 
 extension View {
-    /// A gallery popover's content: tinted with the canvas so its labels stay
-    /// legible over dark or busy photos.
+    /// A gallery popover's content: a near-solid raised surface, so its labels
+    /// stay legible over dark or busy photos.
     func lightboxPopoverSurface() -> some View {
-        background(LightboxColorTokens.canvas.opacity(GlassTokens.popoverTintOpacity))
+        background(LightboxColorTokens.popover.opacity(GlassTokens.popoverTintOpacity))
     }
 }

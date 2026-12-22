@@ -31,6 +31,29 @@ extension AppState {
         !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    /// Filters that hide images while the subfolders stay listed.
+    var isFilteringAssets: Bool {
+        if case .tag = selectedFilter { return true }
+        return attributeFilter.isActive && !isViewingTrash
+    }
+
+    func clearAssetFilters() {
+        attributeFilter = GalleryAttributeFilter()
+        if case .tag = selectedFilter { selectedFilter = .all }
+    }
+
+    /// Whether to say there is nothing to show, once loading has settled.
+    /// Subfolders alone are content, unless filters are what emptied the images.
+    func showsGalleryEmptyState(below folders: [LibraryFolderEntry]) -> Bool {
+        !isViewingTrash
+            && libraryLoadingStatus == nil
+            && searchStatus?.isSearching != true
+            && !(searchStatus?.isLoadingMetadata == true && selectedFilter != .all)
+            && activeAssets.isEmpty
+            && (folders.isEmpty || isFilteringAssets)
+            && !(attributeFilter.needsMetadataPass && isReadingImageSizes)
+    }
+
     var activeFolderEntries: [LibraryFolderEntry] {
         cachedActiveFolderEntries
     }
@@ -562,9 +585,12 @@ extension AppState {
         Self.logger.info("refresh[\(request.refreshID)] metadata finish seconds=\(elapsed, format: .fixed(precision: 2))")
     }
 
+    /// What the filters choose from: the folder, or the search and subfolder results.
+    var filterableAssets: [LightboxAsset] { searchResultAssetsForActiveQuery ?? assets }
+
     func rebuildActiveAssets() {
         let result = GalleryContentFilter.visibleAssets(
-            from: searchResultAssetsForActiveQuery ?? assets,
+            from: filterableAssets,
             filter: selectedFilter,
             attributes: attributeFilter,
             query: LightboxSearchQuery.parse(searchText),

@@ -13,6 +13,8 @@ enum LightboxColorTokens {
     static let canvas = adaptive("canvas", light: 0xF7F7F8, dark: 0x1C1C1E)
     static let sidebar = adaptive("sidebar", light: 0xEEEEF0, dark: 0x252527)
     static let navigationSelection = adaptive("navigation-selection", light: 0xDDDDDF, dark: 0x3B3B3E)
+    /// Popovers: a step above the canvas, or they vanish into it in dark mode.
+    static let popover = adaptive("popover", light: 0xFFFFFF, dark: 0x2A2A2C)
     static let control = adaptive("control", light: 0xFFFFFF, dark: 0x323234)
     static let inspection = adaptive("inspection", light: 0xF2F2F3, dark: 0x18181A)
     static let primaryText = adaptive("primary-text", light: 0x242426, dark: 0xF0F0F2)

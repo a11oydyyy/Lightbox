@@ -88,18 +88,6 @@ private struct GalleryContentView: View {
         return "\(appState.scrollRestoreGeneration)|\(isAvailable)"
     }
 
-    // Quiet empty state for a folder with nothing to show. Shown only
-    // when there are no images and no subfolders, and we're not loading/trash.
-    private var showsEmptyState: Bool {
-        !appState.isViewingTrash
-            && appState.libraryLoadingStatus == nil
-            && appState.searchStatus?.isSearching != true
-            && !(appState.searchStatus?.isLoadingMetadata == true && appState.selectedFilter != .all)
-            && appState.activeAssets.isEmpty
-            && visibleFolderEntries.isEmpty
-            && !(appState.attributeFilter.needsMetadataPass && appState.isReadingImageSizes)
-    }
-
     private var visibleFolderEntries: [LibraryFolderEntry] {
         guard appState.showFolderCards, !appState.isViewingTrash else { return [] }
         return appState.activeFolderEntries
@@ -129,6 +117,7 @@ private struct GalleryContentView: View {
             let usesReducedHover = appState.libraryLoadingStatus != nil
             let assetMenuTitles = AssetContextMenuTitles(appState: appState)
             let visibleFolders = visibleFolderEntries
+            let showsEmptyState = appState.showsGalleryEmptyState(below: visibleFolders)
             let searchGroups = appState.usesRecursiveResults ? appState.searchAssetGroups : []
             let shouldGroupSearchAssets = groupsSearchAssets
             let showsSearchLimitHint = appState.searchStatus?.limitReached == true
@@ -185,6 +174,13 @@ private struct GalleryContentView: View {
                                 .padding(.top, visibleFolders.isEmpty ? imagesTopInset : 0)
                                 .padding(.leading, leadingPadding).padding(.trailing, horizontalPadding)
                                 .padding(.bottom, 14)
+                        }
+
+                        // 篩選只改變提示時，不讓整個捲動區一起做轉場。
+                        if showsEmptyState, !visibleFolders.isEmpty {
+                            GalleryEmptyState(appState: appState)
+                                .padding(.top, 72)
+                                .frame(maxWidth: .infinity)
                         }
 
                         Group {
@@ -403,16 +399,17 @@ private struct GalleryContentView: View {
                     .transition(.opacity.combined(with: .lightboxBlurReplace))
                 }
 
-                if showsEmptyState {
+                if showsEmptyState, visibleFolders.isEmpty {
                     GalleryEmptyState(appState: appState)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                         .padding(.top, 58)
                         .transition(.opacity.combined(with: .scale(scale: 0.985)))
                 }
-
             }
             .coordinateSpace(name: "GallerySelectionSpace")
-            .animation(MotionTokens.ifAllowed(MotionTokens.standard, reduceMotion: reduceMotion), value: showsEmptyState)
+            // 篩選或清除篩選時不要讓整個圖庫轉場，否則會同時保留兩批卡片。
+            .animation(MotionTokens.ifAllowed(MotionTokens.standard, reduceMotion: reduceMotion),
+                       value: showsEmptyState && visibleFolders.isEmpty && !appState.isFilteringAssets)
         }
         .onAppear {
             appState.setPreviewSpaceAssetFrameProvider(owner: scrollGeometry) { [scrollGeometry] in scrollGeometry.previewFrames }
@@ -892,6 +889,7 @@ private struct GalleryContentView: View {
             }
         )
         .equatable()
+        .modifier(FilterPreviewDimming(asset: asset, preview: appState.filterPreview))
         .id(asset.id)
         .frame(width: itemWidth, height: itemHeight)
         .background {

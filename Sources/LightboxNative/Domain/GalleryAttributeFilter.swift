@@ -30,8 +30,12 @@ struct GalleryAttributeFilter: Equatable, Hashable, Sendable, Codable {
     }
 
     /// By Date Added (the gallery's date sort), in the current calendar.
+    /// `range` is a stretch picked on the panel's date chart (`addedRange`).
     enum AddedDate: String, CaseIterable, Codable, Sendable {
-        case any, today, thisWeek, thisMonth, thisYear
+        case any, today, thisWeek, thisMonth, thisYear, range
+
+        /// The choices named in words; `range` has none.
+        static let presets: [AddedDate] = [.any, .today, .thisWeek, .thisMonth, .thisYear]
     }
 
     /// In Finder's decimal units (1 MB = 1,000,000 bytes).
@@ -47,11 +51,33 @@ struct GalleryAttributeFilter: Equatable, Hashable, Sendable, Codable {
     var kind = Kind.any
     var orientation = Orientation.any
     var pixelSize = PixelSize.any
-    var addedDate = AddedDate.any
+    var addedDate = AddedDate.any {
+        // A word choice replaces a picked stretch.
+        didSet { if addedDate != .range { addedRange = nil } }
+    }
     var fileSize = FileSize.any
     var cameraRaw = CameraRaw.any
+    /// With `addedDate == .range`: from its start, up to (not including) its end.
+    var addedRange: DateInterval?
 
-    var isActive: Bool { self != GalleryAttributeFilter() }
+    /// Files added within `range`.
+    static func added(in range: DateInterval) -> GalleryAttributeFilter {
+        var filter = GalleryAttributeFilter()
+        filter.setAdded(range)
+        return filter
+    }
+
+    /// A stretch of the date chart, or nil for any date.
+    mutating func setAdded(_ range: DateInterval?) {
+        addedDate = range == nil ? .any : .range
+        addedRange = range
+    }
+
+    mutating func hideOtherFiles() {
+        if kind == .videos || kind == .documents { kind = .any }
+    }
+
+    var isActive: Bool { activeCount > 0 }
 
     var activeCount: Int {
         [kind != .any, orientation != .any, pixelSize != .any, addedDate != .any, fileSize != .any, cameraRaw != .any]
@@ -68,13 +94,7 @@ struct GalleryAttributeFilter: Equatable, Hashable, Sendable, Codable {
     /// A test for one file, with the date ranges worked out once.
     func matcher(now: Date = Date(), calendar: Calendar = .current) -> (LightboxAsset) -> Bool {
         guard isActive else { return { _ in true } }
-        let addedRange: DateInterval? = switch addedDate {
-        case .any: nil
-        case .today: calendar.dateInterval(of: .day, for: now)
-        case .thisWeek: calendar.dateInterval(of: .weekOfYear, for: now)
-        case .thisMonth: calendar.dateInterval(of: .month, for: now)
-        case .thisYear: calendar.dateInterval(of: .year, for: now)
-        }
+        let addedRange = addedInterval(now: now, calendar: calendar)
         let filter = self
         return { asset in
             guard filter.kind == .any || Self.kind(of: asset) == filter.kind else { return false }
@@ -84,7 +104,10 @@ struct GalleryAttributeFilter: Equatable, Hashable, Sendable, Codable {
                       filter.matchesPixelSize(longEdge: max(asset.width, asset.height)) else { return false }
             }
             if let addedRange {
-                guard (addedRange.start..<addedRange.end).contains(asset.addedAt) else { return false }
+                // 日期圖把未來的時間戳歸到今天，點選與預演要和長條計數一致。
+                let date = filter.addedDate == .range ? min(asset.addedAt, now) : asset.addedAt
+                guard (addedRange.start..<addedRange.end).contains(date) else { return false }
+                if filter.addedDate == .range, date < AddedDateChart.earliestReadable { return false }
             }
             if filter.fileSize != .any {
                 guard let bytes = asset.fileSize, filter.matchesFileSize(bytes) else { return false }
@@ -95,6 +118,19 @@ struct GalleryAttributeFilter: Equatable, Hashable, Sendable, Codable {
                       edited == (filter.cameraRaw == .edited) else { return false }
             }
             return true
+        }
+    }
+
+    /// The dates `addedDate` keeps, worked out for now; nil for any date. A
+    /// range that was never picked keeps nothing.
+    func addedInterval(now: Date = Date(), calendar: Calendar = .current) -> DateInterval? {
+        switch addedDate {
+        case .any: nil
+        case .today: calendar.dateInterval(of: .day, for: now)
+        case .thisWeek: calendar.dateInterval(of: .weekOfYear, for: now)
+        case .thisMonth: calendar.dateInterval(of: .month, for: now)
+        case .thisYear: calendar.dateInterval(of: .year, for: now)
+        case .range: addedRange ?? DateInterval(start: .distantFuture, duration: 0)
         }
     }
 
@@ -156,5 +192,8 @@ extension GalleryAttributeFilter {
         addedDate = try container.decodeIfPresent(AddedDate.self, forKey: .addedDate) ?? .any
         fileSize = try container.decodeIfPresent(FileSize.self, forKey: .fileSize) ?? .any
         cameraRaw = try container.decodeIfPresent(CameraRaw.self, forKey: .cameraRaw) ?? .any
+        addedRange = try container.decodeIfPresent(DateInterval.self, forKey: .addedRange)
+        // A range saved without its dates (or dates without a range) means any date.
+        if (addedDate == .range) != (addedRange != nil) { setAdded(nil) }
     }
 }

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import LightboxNative
@@ -201,5 +202,134 @@ private func matching(_ filter: GalleryAttributeFilter, _ assets: [LightboxAsset
         first.addedAt = range.start
         next.addedAt = range.end
         #expect(matching(.init(addedDate: filter), [first, next]) == ["first.jpg"])
+    }
+}
+
+@Test @MainActor func attributeFilterOfTheActiveTabSurvivesRelaunch() throws {
+    let suite = "LightboxFilterRelaunch-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let source = LibrarySource(id: "relaunch", name: "Photos", rootURL: FileManager.default.temporaryDirectory, kind: .external)
+    var tab = LightboxTab(source: source, folderURL: source.rootURL)
+    tab.searchText = "trip"
+    tab.attributeFilter.kind = .raw
+    LightboxTabStore.save(tabs: [tab], activeTabID: tab.id, defaults: defaults)
+    let state = makeTestAppState(libraryDefaults: defaults)
+    #expect(state.searchText == "trip")
+    #expect(state.attributeFilter.kind == .raw)
+    #expect(state.tabs.first?.attributeFilter.kind == .raw)
+}
+
+@Test @MainActor func emptyFilterResultIsExplainedBesideSubfolders() {
+    let state = makeTestAppState()
+    state.libraryLoadTask?.cancel()
+    state.libraryLoadingStatus = nil
+    let root = URL(fileURLWithPath: "/Photos", isDirectory: true)
+    let folders = [LibraryFolderEntry(sourceID: "s", url: root.appendingPathComponent("Trip"), rootURL: root)]
+    state.assets = []
+    // Subfolders alone are content.
+    #expect(!state.showsGalleryEmptyState(below: folders))
+    #expect(state.showsGalleryEmptyState(below: []))
+
+    state.assets = [previewRouteAsset(id: "plain", name: "a.jpg", addedAt: 0)]
+    #expect(!state.showsGalleryEmptyState(below: folders))
+    state.attributeFilter.kind = .raw
+    #expect(state.activeAssets.isEmpty)
+    #expect(state.showsGalleryEmptyState(below: folders))
+    state.clearAssetFilters()
+    #expect(!state.isFilteringAssets && state.activeAssets.count == 1)
+    state.selectedFilter = .tag("Red")
+    #expect(state.showsGalleryEmptyState(below: folders))
+    state.clearAssetFilters()
+    #expect(state.selectedFilter == .all)
+}
+
+@Test func filterFacetsCountEachChoiceUnderTheOtherParts() {
+    var assets = [
+        file("wide.jpg", width: 6000, height: 4000), file("tall.jpg", width: 2000, height: 3000, tags: ["Red"]),
+        file("wide.cr3", width: 6000, height: 4000, bytes: 60_000_000), file("notes.pdf")
+    ]
+    for index in assets.indices { assets[index].hasCameraRawSettings = index == 0 }
+    func facets(_ filter: GalleryAttributeFilter, _ library: LibraryFilter = .all, _ query: String = "") -> GalleryFilterFacets {
+        GalleryFilterFacets(assets: assets, filter: filter, libraryFilter: library, query: .parse(query), now: now, calendar: calendar)
+    }
+    let rest = facets(GalleryAttributeFilter())
+    #expect(rest.total == 4)
+    #expect(rest.kind == [.any: 4, .photos: 2, .raw: 1, .videos: 0, .documents: 1])
+    #expect(rest.orientation?[.landscape] == 2 && rest.orientation?[.square] == 0)
+    #expect(rest.fileSize?[.over50MB] == 1 && rest.cameraRaw?[.edited] == 1)
+
+    // A part never narrows its own choices, only the others'.
+    let landscape = facets(GalleryAttributeFilter(orientation: .landscape))
+    #expect(landscape.total == 4 && landscape.orientation?[.portrait] == 1)
+    #expect(landscape.kind?[.photos] == 1 && landscape.kind?[.raw] == 1 && landscape.kind?[.documents] == 0)
+
+    #expect(facets(GalleryAttributeFilter(), .tag("Red")).total == 1)
+    let tagged = facets(GalleryAttributeFilter(kind: .photos), .tag("Red"), "wide")
+    #expect(tagged.total == 0 && tagged.totalWithoutTag == 2 && tagged.matchesWithoutTag == 1)
+    #expect(facets(GalleryAttributeFilter(), .all, "wide").total == 2)
+
+    // 尚未讀取尺寸的相片不符合直向條件，其他欄的數量也必須遵守該條件。
+    assets.append(file("waiting.jpg", loaded: false))
+    let waiting = facets(GalleryAttributeFilter(orientation: .portrait))
+    #expect(waiting.orientation == nil && waiting.pixelSize == nil && waiting.cameraRaw == nil)
+    #expect(waiting.kind?[.photos] == 1)
+    for kind in GalleryAttributeFilter.Kind.allCases {
+        let filter = GalleryAttributeFilter(kind: kind, orientation: .landscape, fileSize: .over50MB)
+        let counts = facets(filter)
+        for option in GalleryAttributeFilter.FileSize.allCases {
+            var expected = filter
+            expected.fileSize = option
+            #expect(counts.fileSize?[option] == assets.filter(expected.matcher(now: now, calendar: calendar)).count)
+        }
+    }
+}
+
+@Test func sortDirectionReadsInTheFieldsOwnWords() {
+    let text = FilterText(.traditionalChinese)
+    #expect(text.direction(.descending, of: .time) == "新到舊")
+    #expect(text.direction(.ascending, of: .dimensions) == "小到大")
+    #expect(FilterText(.english).direction(.ascending, of: .fileName) == "A–Z")
+    #expect(text.direction(.ascending, of: .tag) == "有標籤在前")
+    #expect(FilterText(.english).count(45, of: 342) == "45 of 342 items")
+    #expect(FilterText(.english).count(1) == "1 item")
+}
+
+@Test @MainActor func hidingOtherFilesClearsIncompatibleFiltersInEveryTab() throws {
+    let state = makeTestAppState()
+    state.showsOtherFiles = true
+    state.attributeFilter = GalleryAttributeFilter(kind: .videos, fileSize: .over50MB)
+    let first = state.activeTabID
+    state.newTab()
+    state.attributeFilter.kind = .documents
+    state.showsOtherFiles = false
+    #expect(state.attributeFilter.kind == .any)
+    #expect(state.tabs.allSatisfy { $0.attributeFilter.kind == .any })
+    state.selectTab(first)
+    #expect(state.attributeFilter == GalleryAttributeFilter(fileSize: .over50MB))
+    state.selectedFilter = .tag("Red")
+    state.clearAssetFilters()
+    #expect(!state.isFilteringAssets && state.selectedFilter == .all)
+}
+
+@Test @MainActor func filterColumnsFitEveryLabelInEveryLanguage() {
+    let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+    for language in LightboxLanguage.allCases {
+        let text = FilterText(language)
+        let width = AttributeFilterPanel.columnWidth(text, sortTitles: [])
+        let labels = GalleryAttributeFilter.AddedDate.allCases.map(text.label)
+            + GalleryAttributeFilter.FileSize.allCases.map(text.label)
+            + GalleryAttributeFilter.CameraRaw.allCases.map(text.label)
+        for label in labels {
+            let needed = (label as NSString).size(withAttributes: [.font: font]).width
+            #expect(needed + FilterCell.crossRoom + FilterCell.inset * 2 <= width, "\(label)")
+        }
+        for field in GallerySortField.allCases {
+            for direction in GallerySortDirection.allCases {
+                let needed = (text.direction(direction, of: field) as NSString).size(withAttributes: [.font: font]).width
+                #expect(needed + FilterCell.inset * 2 <= width, "\(field) \(direction)")
+            }
+        }
+        #expect(width <= 110)
     }
 }

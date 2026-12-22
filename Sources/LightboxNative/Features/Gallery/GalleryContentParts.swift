@@ -38,7 +38,7 @@ struct GalleryEmptyState: View {
     @ObservedObject var appState: AppState
 
     var body: some View {
-        let filtered = appState.attributeFilter.isActive
+        let filtered = appState.isFilteringAssets
         let symbol = filtered ? "line.3.horizontal.decrease"
             : (appState.hasSearchQuery ? "magnifyingglass" : "photo.on.rectangle.angled")
         let title = filtered ? FilterText(appState.appLanguage).noMatches
@@ -55,7 +55,7 @@ struct GalleryEmptyState: View {
 
             if filtered {
                 Button(FilterText(appState.appLanguage).clear) {
-                    appState.attributeFilter = GalleryAttributeFilter()
+                    appState.clearAssetFilters()
                 }
                     .controlSize(.small)
                     .padding(.top, 2)

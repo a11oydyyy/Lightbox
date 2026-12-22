@@ -303,6 +303,15 @@ private func headerFixture() throws -> (AppState, NativeNavigationBar, NSWindow)
     #expect(filter.accessibilityLabel() == "\(text.title): \(text.chip(state.attributeFilter))")
     #expect(filter.contentTintColor == NSColor(LightboxColorTokens.accent))
 
+    state.attributeFilter = GalleryAttributeFilter()
+    state.selectedFilter = .tag("Red")
+    header.refresh()
+    #expect(filter.accessibilityLabel() == "\(text.title): Red")
+    #expect(filter.contentTintColor == NSColor(LightboxColorTokens.accent))
+    state.clearAssetFilters()
+    header.refresh()
+    #expect(filter.accessibilityLabel() == text.title)
+
     // The menu command drives the same popover through app state.
     state.showsAttributeFilterPanel = true
     header.refresh()
@@ -327,6 +336,42 @@ private func headerFixture() throws -> (AppState, NativeNavigationBar, NSWindow)
     #expect(await waitForLightboxState { filter.frame.maxX <= field.frame.minX && field.frame.minX - filter.frame.maxX <= 4 })
     let title = try #require(headerDescendants(header).compactMap { $0 as? NSButton }.first { $0.title == "GR3X" })
     #expect(title.frame.maxX < filter.frame.minX)
+}
+
+@MainActor
+@Test func nativeHeaderFilterButtonKeepsWorkingWhenPressedRepeatedly() async throws {
+    let (state, header, window) = try headerFixture()
+    defer { window.close() }
+    header.filterPopover.animates = false
+    let filter = try #require(headerDescendants(header).compactMap { $0 as? HeaderIconButton }
+        .first { $0.accessibilityLabel() == FilterText(state.appLanguage).title })
+    // A transient popover swallows presses on its own button.
+    #expect(header.filterPopover.behavior == .applicationDefined)
+    var opened: [NSPopover] = []
+    for press in 1...9 {
+        _ = filter.sendAction(filter.action, to: filter.target)
+        header.refresh()
+        let isOpen = press % 2 == 1
+        #expect(state.showsAttributeFilterPanel == isOpen)
+        #expect(header.filterPopover.isShown == isOpen && filter.isShowingPanel == isOpen)
+        if isOpen {
+            #expect(!opened.contains { $0 === header.filterPopover })
+            #expect(header.filterPopover.contentViewController != nil)
+            opened.append(header.filterPopover)
+        }
+    }
+    _ = filter.sendAction(filter.action, to: filter.target)
+    #expect(opened.allSatisfy { !$0.isShown })
+
+    // Closed by something else, the button opens it with one press.
+    state.showsAttributeFilterPanel = true
+    header.refresh()
+    try #require(await waitForLightboxState { header.filterPopover.isShown })
+    header.filterPopover.close()
+    #expect(await waitForLightboxState { !state.showsAttributeFilterPanel })
+    _ = filter.sendAction(filter.action, to: filter.target)
+    #expect(header.filterPopover.isShown && state.showsAttributeFilterPanel)
+    _ = filter.sendAction(filter.action, to: filter.target)
 }
 
 @MainActor

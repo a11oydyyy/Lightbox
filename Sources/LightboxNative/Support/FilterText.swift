@@ -3,9 +3,11 @@ import Foundation
 /// Strings for the attribute filters (bottom bar, View menu, empty state).
 struct FilterText {
     let language: LightboxResolvedLanguage
+    private let locale: Locale
 
     init(_ language: LightboxLanguage) {
         self.language = language.resolved
+        locale = language.locale
     }
 
     private func pick(_ en: String, _ hans: String, _ hant: String, _ ja: String) -> String {
@@ -23,6 +25,33 @@ struct FilterText {
     var noMatches: String {
         pick("Nothing matches these filters", "没有符合筛选条件的项目", "沒有符合篩選條件的項目",
              "フィルタに一致する項目がありません")
+    }
+
+    func count(_ shown: Int) -> String {
+        let number = shown.formatted()
+        return pick(shown == 1 ? "1 item" : "\(number) items", "\(number) 项", "\(number) 項", "\(number) 項目")
+    }
+
+    func count(_ shown: Int, of total: Int) -> String {
+        pick("\(shown.formatted()) of \(count(total))", "\(shown.formatted()) / \(count(total))",
+             "\(shown.formatted()) / \(count(total))", "\(shown.formatted()) / \(count(total))")
+    }
+
+    var order: String { pick("Order", "顺序", "順序", "順序") }
+
+    /// The order in the field's own terms: newest first, largest first, A to Z.
+    func direction(_ direction: GallerySortDirection, of field: GallerySortField) -> String {
+        let ascending = direction == .ascending
+        return switch field {
+        case .time: ascending ? pick("Oldest", "旧到新", "舊到新", "古い順") : pick("Newest", "新到旧", "新到舊", "新しい順")
+        case .size, .dimensions:
+            ascending ? pick("Smallest", "小到大", "小到大", "小さい順") : pick("Largest", "大到小", "大到小", "大きい順")
+        case .fileName, .type: ascending ? "A–Z" : "Z–A"
+        case .tag:
+            // By color rank, files without a color tag at the other end.
+            ascending ? pick("Tagged", "有标签在前", "有標籤在前", "タグあり")
+                : pick("Untagged", "无标签在前", "無標籤在前", "タグなし")
+        }
     }
 
     var kind: String { pick("Kind", "种类", "種類", "種類") }
@@ -45,7 +74,7 @@ struct FilterText {
         if filter.orientation != .any { return label(filter.orientation) }
         if filter.pixelSize != .any { return longEdge + " " + label(filter.pixelSize) }
         if filter.addedDate != .any {
-            let date = label(filter.addedDate)
+            let date = filter.addedRange.map { label(range: $0) } ?? label(filter.addedDate)
             return pick("Added \(date)", "\(date)添加", "\(date)加入", "\(date)追加")
         }
         if filter.fileSize != .any { return label(filter.fileSize) }
@@ -96,6 +125,11 @@ struct FilterText {
         }
     }
 
+    /// Beside a row title that already gives the unit.
+    func shortLabel(_ size: GalleryAttributeFilter.PixelSize) -> String {
+        size == .under2000 ? "< 2000" : label(size)
+    }
+
     func label(_ date: GalleryAttributeFilter.AddedDate) -> String {
         switch date {
         case .any: any
@@ -103,7 +137,51 @@ struct FilterText {
         case .thisWeek: pick("This Week", "本周", "本週", "今週")
         case .thisMonth: pick("This Month", "本月", "本月", "今月")
         case .thisYear: pick("This Year", "今年", "今年", "今年")
+        case .range: pick("Range", "范围", "範圍", "期間")
         }
+    }
+
+    /// A stretch picked on the date chart, as briefly as its edges allow:
+    /// whole years, whole months, or days; the year only when not this one.
+    func label(range: DateInterval, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let last = range.end.addingTimeInterval(-1)
+        func starts(_ component: Calendar.Component, _ date: Date) -> Bool {
+            calendar.dateInterval(of: component, for: date)?.start == date
+        }
+        func ends(_ component: Calendar.Component) -> Bool {
+            calendar.dateInterval(of: component, for: last)?.end == range.end
+        }
+        let thisYear = calendar.isDate(range.start, equalTo: now, toGranularity: .year)
+            && calendar.isDate(last, equalTo: now, toGranularity: .year)
+        let template = starts(.year, range.start) && ends(.year) ? "y"
+            : starts(.month, range.start) && ends(.month) ? (thisYear ? "MMM" : "yMMM")
+            : thisYear ? "MMMd" : "yMMMd"
+        return interval(range.start, last, template: template, calendar: calendar)
+    }
+
+    /// Where the date chart starts, in the chart's own step.
+    func chartStart(_ date: Date, unit: AddedDateChart.Unit, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let thisYear = calendar.isDate(date, equalTo: now, toGranularity: .year)
+        let template = switch unit {
+        case .day, .week: thisYear ? "MMMd" : "yMMMd"
+        case .month: "yMMM"
+        case .year: "y"
+        }
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.setLocalizedDateFormatFromTemplate(template)
+        return formatter.string(from: date)
+    }
+
+    private func interval(_ start: Date, _ last: Date, template: String, calendar: Calendar) -> String {
+        let formatter = DateIntervalFormatter()
+        formatter.locale = locale
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateTemplate = template
+        return formatter.string(from: start, to: last)
     }
 
     func label(_ state: GalleryAttributeFilter.CameraRaw) -> String {

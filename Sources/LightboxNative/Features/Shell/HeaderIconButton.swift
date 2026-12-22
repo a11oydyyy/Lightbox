@@ -7,6 +7,10 @@ import SwiftUI
 final class HeaderIconButton: NSButton {
     private var showsKeyboardFocus = false
     private var isHovered = false
+    /// Stays filled while the panel it opened is showing.
+    var isShowingPanel = false {
+        didSet { if isShowingPanel != oldValue { needsDisplay = true } }
+    }
     private var hoverTracking: NSTrackingArea?
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -17,7 +21,10 @@ final class HeaderIconButton: NSButton {
 
     private func updateFeedback() {
         guard let layer else { return }
-        let opacity = !isEnabled || window?.isKeyWindow != true ? 0
+        // An open panel takes the key window with it, so that fill ignores it.
+        let opacity = !isEnabled ? 0
+            : isShowingPanel ? LightboxControlMetrics.pressedOpacity
+            : window?.isKeyWindow != true ? 0
             : isHighlighted ? LightboxControlMetrics.pressedOpacity
             : isHovered ? LightboxControlMetrics.hoverOpacity : 0
         let target = NSColor(LightboxColorTokens.primaryText).withAlphaComponent(opacity).cgColor

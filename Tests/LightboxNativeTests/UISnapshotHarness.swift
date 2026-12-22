@@ -9,7 +9,9 @@ import UniformTypeIdentifiers
 // Opt-in: LIGHTBOX_UI_SNAPSHOT=1 [LIGHTBOX_UI_SCENES=browse,select,search,...]
 // swift test --filter uiSnapshotHarness. Writes to .claude-preview/ui (git-excluded).
 // Glass and materials do not render offscreen; judge those in the app.
-private let snapshotDirectory = URL(fileURLWithPath: #filePath)
+let lightboxSnapshotFolder = ProcessInfo.processInfo.environment["LIGHTBOX_SNAPSHOT_FOLDER"].map {
+    URL(fileURLWithPath: $0, isDirectory: true)
+} ?? URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     .appendingPathComponent(".claude-preview/ui", isDirectory: true)
 
@@ -34,12 +36,12 @@ private func writeImage(_ url: URL, width: Int, height: Int, hue: CGFloat) throw
     let rep = try #require(frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds))
     frameView.cacheDisplay(in: frameView.bounds, to: rep)
     let data = try #require(rep.representation(using: .png, properties: [:]))
-    try data.write(to: snapshotDirectory.appendingPathComponent("\(name).png"))
+    try data.write(to: lightboxSnapshotFolder.appendingPathComponent("\(name).png"))
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["LIGHTBOX_UI_SNAPSHOT"] == "1"))
 @MainActor func uiSnapshotHarness() async throws {
-    try FileManager.default.createDirectory(at: snapshotDirectory, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: lightboxSnapshotFolder, withIntermediateDirectories: true)
     let work = FileManager.default.temporaryDirectory.appendingPathComponent("LightboxUISnapshot-\(UUID())")
     let library = work.appendingPathComponent("旅行 2026")
     for folder in ["京都", "海邊", "街拍"] {

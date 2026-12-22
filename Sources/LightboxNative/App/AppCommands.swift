@@ -145,11 +145,11 @@ struct LightboxCommands: Commands {
             .disabled(!appState.canShowAttributeFilterPanel)
 
             Button {
-                appState.attributeFilter = GalleryAttributeFilter()
+                appState.clearAssetFilters()
             } label: {
                 Label(FilterText(appState.appLanguage).clear, systemImage: "xmark.circle")
             }
-            .disabled(!appState.attributeFilter.isActive)
+            .disabled(!appState.isFilteringAssets)
 
             Divider()
 

@@ -11,9 +11,11 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
     private let up = HeaderIconButton()
     private let search = HeaderIconButton()
     private let filterButton = HeaderIconButton()
-    let filterPopover = NSPopover()
-    /// The click that already closed the popover, so it doesn't reopen it.
-    private var filterClosingClick: Int?
+    /// One per opening: a closing popover fades on its own, so pressing the
+    /// button again during the fade opens the next one at once.
+    private(set) var filterPopover = NSPopover()
+    private var closingFilterPopovers: [NSPopover] = []
+    nonisolated(unsafe) private var filterPopoverMonitor: Any?
     private var shownFilterSymbol = "line.3.horizontal.decrease"
     private let titleButton = HeaderIconButton()
     private let activity = NSView()
@@ -122,8 +124,7 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         editor.delegate = self
         pathField.isHidden = true
         addSubview(pathField)
-        filterPopover.behavior = .transient
-        filterPopover.delegate = self
+        prepareFilterPopover()
         searchField.focusRingType = .none
         searchField.delegate = self
         searchField.font = .systemFont(ofSize: 12)
@@ -144,7 +145,7 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
         guard let window else {
             if editingPath { editingPath = false }
-            filterPopover.close()
+            closeFilterPopover()
             return
         }
         NotificationCenter.default.addObserver(self, selector: #selector(closeHeaderEditors), name: NSWindow.didResignKeyNotification, object: window)
@@ -192,6 +193,7 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
     deinit {
         pathSubmissionTask?.cancel()
         if let monitor = outsideClickMonitor { NSEvent.removeMonitor(monitor) }
+        if let monitor = filterPopoverMonitor { NSEvent.removeMonitor(monitor) }
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -216,11 +218,6 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
     }
 
     @objc private func toggleFilterPanel() {
-        if let event = NSApp.currentEvent, event.type == .leftMouseUp, event.eventNumber == filterClosingClick {
-            filterClosingClick = nil
-            return
-        }
-        filterClosingClick = nil
         appState.showsAttributeFilterPanel.toggle()
         syncFilterPopover()
     }
@@ -230,7 +227,7 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
     private func syncFilterPopover() {
         let wanted = appState.showsAttributeFilterPanel && window != nil && appState.canShowAttributeFilterPanel
         guard wanted else {
-            if filterPopover.isShown { filterPopover.close() }
+            closeFilterPopover()
             if appState.showsAttributeFilterPanel && window != nil { appState.showsAttributeFilterPanel = false }
             return
         }
@@ -240,25 +237,73 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         content.sizingOptions = .preferredContentSize
         filterPopover.contentViewController = content
         filterPopover.show(relativeTo: filterButton.bounds, of: filterButton, preferredEdge: .maxY)
+        filterButton.isShowingPanel = filterPopover.isShown
+        watchForFilterPopoverDismissal()
     }
 
-    private var isClickOnFilterButton: Bool {
-        guard let event = NSApp.currentEvent, event.type == .leftMouseDown else { return false }
-        return isEvent(event, in: filterButton)
+    /// A transient popover swallows the click on its own button, which left the
+    /// button dead while the panel was open. Lightbox decides instead: a click
+    /// elsewhere closes the panel and still lands, Escape closes it, and the
+    /// button only ever runs its action.
+    private func prepareFilterPopover() {
+        filterPopover.behavior = .applicationDefined
+        // The panel's tint reaches the arrow, so both are one surface.
+        filterPopover.hasFullSizeContent = true
+        filterPopover.delegate = self
     }
 
-    // A click on the button closes the popover through the button's own action.
-    func popoverShouldClose(_ popover: NSPopover) -> Bool { !isClickOnFilterButton }
+    private func watchForFilterPopoverDismissal() {
+        guard filterPopover.isShown, filterPopoverMonitor == nil else { return }
+        NotificationCenter.default.addObserver(self, selector: #selector(dismissFilterPanel), name: NSApplication.didResignActiveNotification, object: nil)
+        filterPopoverMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
+            guard let self, self.filterPopover.isShown else { return event }
+            let isInPanel = event.window === self.filterPopover.contentViewController?.view.window
+            if event.type == .keyDown {
+                guard event.keyCode == 53, isInPanel || event.window === self.window else { return event }
+                self.dismissFilterPanel()
+                return nil
+            }
+            if !isInPanel, !self.isEvent(event, in: self.filterButton) { self.dismissFilterPanel() }
+            return event
+        }
+    }
 
+    @objc private func dismissFilterPanel() {
+        appState.showsAttributeFilterPanel = false
+        closeFilterPopover()
+    }
+
+    private func closeFilterPopover() {
+        guard filterPopover.isShown else { return }
+        let closing = filterPopover
+        retireFilterPopover()
+        closing.close()
+    }
+
+    /// Hands the popover over to its closing fade and readies the next one.
+    private func retireFilterPopover() {
+        if let monitor = filterPopoverMonitor { NSEvent.removeMonitor(monitor) }
+        filterPopoverMonitor = nil
+        NotificationCenter.default.removeObserver(self, name: NSApplication.didResignActiveNotification, object: nil)
+        filterButton.isShowingPanel = false
+        closingFilterPopovers.append(filterPopover)
+        let next = NSPopover()
+        next.animates = filterPopover.animates
+        filterPopover = next
+        prepareFilterPopover()
+    }
+
+    /// Closed by the system, not by `closeFilterPopover`.
     func popoverWillClose(_ notification: Notification) {
-        if isClickOnFilterButton { filterClosingClick = NSApp.currentEvent?.eventNumber }
-        // At the start of the close, so a request made while it fades reopens.
+        guard notification.object as? NSPopover === filterPopover else { return }
+        retireFilterPopover()
         if appState.showsAttributeFilterPanel { appState.showsAttributeFilterPanel = false }
     }
 
     func popoverDidClose(_ notification: Notification) {
-        filterPopover.contentViewController = nil
-        if appState.showsAttributeFilterPanel { syncFilterPopover() }
+        guard let popover = notification.object as? NSPopover else { return }
+        popover.contentViewController = nil
+        closingFilterPopovers.removeAll { $0 === popover }
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
@@ -369,7 +414,7 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         search.contentTintColor = appState.searchText.isEmpty ? .secondaryLabelColor : NSColor(LightboxColorTokens.accent)
         search.toolTip = appState.searchText.isEmpty ? appState.localized(.search) : "\(appState.localized(.search)): \(appState.searchText)"
         // As search: a filled, accented symbol while filters are on.
-        let filtering = appState.attributeFilter.isActive && !appState.isViewingTrash
+        let filtering = appState.isFilteringAssets
         let filterSymbol = filtering ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease"
         if filterSymbol != shownFilterSymbol {
             shownFilterSymbol = filterSymbol
@@ -378,7 +423,11 @@ final class NativeNavigationBar: NSView, NSSearchFieldDelegate, NSMenuItemValida
         }
         filterButton.contentTintColor = filtering ? NSColor(LightboxColorTokens.accent) : .secondaryLabelColor
         let filterText = FilterText(appState.appLanguage)
-        label(filterButton, filtering ? "\(filterText.title): \(filterText.chip(appState.attributeFilter))" : filterText.title)
+        var labels: [String] = []
+        if case .tag(let tag) = appState.selectedFilter { labels.append(tag) }
+        if filtering && appState.attributeFilter.isActive { labels.append(filterText.chip(appState.attributeFilter)) }
+        let description = labels.joined(separator: " · ")
+        label(filterButton, labels.isEmpty ? filterText.title : "\(filterText.title): \(description)")
         // Not from inside this pass: SwiftUI calls it during view updates.
         if filterPopover.isShown != appState.showsAttributeFilterPanel
             || (appState.showsAttributeFilterPanel && !appState.canShowAttributeFilterPanel) {
